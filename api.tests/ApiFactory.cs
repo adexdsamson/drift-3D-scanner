@@ -1,7 +1,9 @@
 using Drift.Api.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Drift.Api.Tests;
@@ -14,6 +16,12 @@ public class ApiFactory : WebApplicationFactory<Program>
 {
     public const string SiteUrl = "https://site.example";
 
+    /// <summary>Signs the tokens. New for each run, so that no key is in the repository.</summary>
+    public readonly string TokenKey = Guid.NewGuid().ToString();
+
+    /// <summary>What the API takes as the current time.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     private readonly string connectionString = new NpgsqlConnectionStringBuilder(
         Environment.GetEnvironmentVariable("ConnectionStrings__Drift")
         ?? "Host=localhost;Username=postgres")
@@ -25,6 +33,8 @@ public class ApiFactory : WebApplicationFactory<Program>
     {
         builder.UseSetting("ConnectionStrings:Drift", connectionString);
         builder.UseSetting("SiteUrl", SiteUrl + "/");
+        builder.UseSetting("TokenKey", TokenKey);
+        builder.ConfigureTestServices(services => services.AddSingleton(Clock));
     }
 
     /// <summary>A new connection to the test database, as one request would get. Dispose it after use.</summary>
@@ -42,4 +52,10 @@ public class ApiFactory : WebApplicationFactory<Program>
         await base.DisposeAsync();
         GC.SuppressFinalize(this);
     }
+}
+
+/// <summary>A clock that stands still.</summary>
+public class StoppedClock(DateTimeOffset now) : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => now;
 }

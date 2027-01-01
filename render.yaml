@@ -16,3 +16,6 @@ services:
         sync: false
       - key: SiteUrl
         sync: false
+      # Signs the session tokens. Render makes a random value once and keeps it.
+      - key: TokenKey
+        generateValue: true

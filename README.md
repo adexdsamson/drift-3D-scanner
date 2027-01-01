@@ -40,6 +40,9 @@ one, set the environment variable `ConnectionStrings__Drift`, for example
 `Host=localhost;Database=drift;Username=me;Password=...`. The tests make their own databases
 on that server, named `drift_test_...`, and drop them at the end.
 
+Every new room starts with three comments from `api/Rooms/SampleComments.cs`. Their positions are
+on `web/public/sample.ply`, so choose new ones when that file changes. A test checks this.
+
 The API creates and updates its tables when it starts. After a change to `api/Data/`, add a
 migration:
 
@@ -92,5 +95,9 @@ asks for two values, which are never saved in this repository:
   (`Host=...;Database=...;Username=...;Password=...;SSL Mode=VerifyFull`), not the
   `postgresql://` form.
 - `SiteUrl`: the address of the web app. Browsers on any other site cannot call the API.
+
+Render makes the third one, `TokenKey`, itself. It signs the session tokens and has 32 characters
+or more. If it leaks, change it: old tokens stop working and the web app asks for new ones. On your
+own machine the API makes a new key at each start.
 
 Automatic deploys are off, so start each deploy on Render by hand for now.

@@ -18,6 +18,7 @@ public enum CommentStatus
 public class Room
 {
     public Guid Id { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset LastActiveAt { get; set; }
 
     /// <summary>The number for the next comment. It only goes up, so a deleted comment's number is never used again.</summary>

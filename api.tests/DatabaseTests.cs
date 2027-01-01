@@ -62,7 +62,7 @@ public class DatabaseTests : IClassFixture<ApiFactory>
     private async Task<CommentEntity> AddRoomWithComment()
     {
         await using var db = api.OpenDb();
-        var room = new Room { Id = Guid.NewGuid(), LastActiveAt = DateTimeOffset.UtcNow };
+        var room = new Room { Id = Guid.NewGuid(), CreatedAt = DateTimeOffset.UtcNow, LastActiveAt = DateTimeOffset.UtcNow };
         var guest = new Guest
         {
             Id = Guid.NewGuid(),
