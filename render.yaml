@@ -1,0 +1,18 @@
+# The API on Render. The database is on Neon and the web app is set up by hand (see README.md).
+services:
+  - type: web
+    name: drift-api
+    runtime: docker
+    plan: free
+    dockerContext: ./api
+    dockerfilePath: ./api/Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: PORT # where the .NET image listens
+        value: '8080'
+      # Secret or not known yet. Render asks for these, and they are never saved here.
+      - key: ConnectionStrings__Drift
+        sync: false
+      - key: SiteUrl
+        sync: false

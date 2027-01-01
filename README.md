@@ -26,6 +26,28 @@ npm run dev
 Checks: `npm test`, `npm run lint` and `npm run build`. The workflow in
 `.github/workflows/web.yml` runs them, and the script tests, on every push and pull request.
 
+## Run the API
+
+The web app does not use the API yet. It needs the .NET 10 SDK and a PostgreSQL 16 server.
+
+```sh
+dotnet run --project api      # http://localhost:5080/health
+dotnet test                   # from the root folder
+```
+
+Both use the server on `localhost` as the user `postgres` without a password. To use another
+one, set the environment variable `ConnectionStrings__Drift`, for example
+`Host=localhost;Database=drift;Username=me;Password=...`. The tests make their own databases
+on that server, named `drift_test_...`, and drop them at the end.
+
+The API creates and updates its tables when it starts. After a change to `api/Data/`, add a
+migration:
+
+```sh
+dotnet tool restore
+dotnet ef migrations add NameOfTheChange --project api
+```
+
 ## Open your own scan
 
 "Open file" reads LAS and LAZ files up to version 1.4 and 500 MB. The file stays on your
@@ -60,3 +82,15 @@ The workflow adds `&ref=<commit>` to the URL, so the host must give a hook URL t
 has a query string and accepts `ref`.
 A green deploy step only means that the host accepted the request. Check on the host that the
 build finished.
+
+### API
+
+`render.yaml` describes the API for Render's free plan. Create it there as a Blueprint. Render
+asks for two values, which are never saved in this repository:
+
+- `ConnectionStrings__Drift`: the PostgreSQL connection string in the .NET form
+  (`Host=...;Database=...;Username=...;Password=...;SSL Mode=VerifyFull`), not the
+  `postgresql://` form.
+- `SiteUrl`: the address of the web app. Browsers on any other site cannot call the API.
+
+Automatic deploys are off, so start each deploy on Render by hand for now.
