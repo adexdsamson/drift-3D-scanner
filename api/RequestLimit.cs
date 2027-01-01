@@ -42,8 +42,8 @@ public static class RequestLimit
         });
     }
 
-    /// <summary>Requests with the same key share one limit.</summary>
-    private static string ClientKey(IPAddress? address)
+    /// <summary>Requests with the same key share one limit: this one, and the one on new rooms.</summary>
+    public static string ClientKey(IPAddress? address)
     {
         if (address is null) return "unknown";
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();

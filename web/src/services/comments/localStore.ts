@@ -2,12 +2,19 @@ import { checkText, CommentError, MAX_COMMENTS } from '@/types/comment'
 import type { Comment, CommentStore } from '@/types/comment'
 
 export const STORAGE_KEY = 'drift.comments'
+/** A copy of damaged comments, from before the first change after that. Nothing in the app reads it. */
+export const BACKUP_KEY = 'drift.comments.backup'
 
 /** Who writes, until there are guest sessions. */
 const AUTHOR = { authorId: 'me', authorName: 'You' }
 
 /** `next` is kept apart from the comments, so that deleting the last one does not free its number. */
-type Saved = { next: number; comments: Comment[] }
+type Saved = {
+  next: number
+  comments: Comment[]
+  /** The stored text, if some of it is not in `comments`. */
+  damaged?: string
+}
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -18,7 +25,7 @@ const isVec3 = (value: unknown) =>
 const hasTexts = (value: unknown, keys: string[]): value is Record<string, unknown> =>
   isObject(value) && keys.every((key) => typeof value[key] === 'string')
 
-const isComment = (value: unknown) =>
+const isComment = (value: unknown): value is Comment =>
   hasTexts(value, ['id', 'text', 'authorId', 'authorName', 'createdAt']) &&
   Number.isInteger(value.number) &&
   (value.status === 'open' || value.status === 'resolved') &&
@@ -29,26 +36,58 @@ const isComment = (value: unknown) =>
   Array.isArray(value.replies) &&
   value.replies.every((reply) => hasTexts(reply, ['id', 'text', 'authorName', 'createdAt']))
 
-const isSaved = (value: unknown): value is Saved =>
-  isObject(value) &&
-  Number.isInteger(value.next) &&
-  Array.isArray(value.comments) &&
-  value.comments.every(isComment)
-
-function read(): Saved {
+function parse(raw: string): unknown {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')
-    if (isSaved(saved)) {
-      const numbers = saved.comments.map((comment) => comment.number)
-      return { ...saved, next: Math.max(saved.next, ...numbers.map((number) => number + 1)) }
-    }
+    return JSON.parse(raw)
   } catch {
-    // Nothing saved yet, or not JSON.
+    return null
   }
-  return { next: 1, comments: [] }
 }
 
-const write = (saved: Saved) => localStorage.setItem(STORAGE_KEY, JSON.stringify(saved))
+/** Keeps every comment that is whole. */
+function read(): Saved {
+  let raw: string | null = null
+  try {
+    raw = localStorage.getItem(STORAGE_KEY)
+  } catch {
+    // Storage is switched off.
+  }
+  if (raw === null) return { next: 1, comments: [] }
+
+  const saved = parse(raw)
+  const all: unknown[] = isObject(saved) && Array.isArray(saved.comments) ? saved.comments : []
+  const comments = all.filter(isComment)
+  const next = isObject(saved) && Number.isInteger(saved.next) ? Number(saved.next) : null
+  const isWhole =
+    next !== null &&
+    isObject(saved) &&
+    saved.comments === all &&
+    comments.length === all.length
+  if (!isWhole && comments.length === 0) return { next: 1, comments, damaged: raw }
+
+  // A damaged comment keeps its number too, as its copy can still be read.
+  const numbers = all.map((comment) => (isObject(comment) ? Number(comment.number) : 0))
+  return {
+    next: Math.max(next ?? 1, ...numbers.filter(Number.isInteger).map((number) => number + 1)),
+    comments,
+    damaged: isWhole ? undefined : raw,
+  }
+}
+
+/** Keeps `raw` beside the comments. Throws if there is no room for it. */
+function backUp(raw: string) {
+  for (let copy = 1; ; copy++) {
+    const key = copy === 1 ? BACKUP_KEY : `${BACKUP_KEY}.${copy}`
+    const there = localStorage.getItem(key)
+    if (there === null) localStorage.setItem(key, raw)
+    if (there === null || there === raw) return
+  }
+}
+
+function write({ next, comments, damaged }: Saved) {
+  if (damaged !== undefined) backUp(damaged)
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ next, comments }))
+}
 
 function find({ comments }: Saved, id: string) {
   const comment = comments.find((c) => c.id === id)
@@ -66,7 +105,7 @@ export function createLocalStore(): CommentStore {
     },
     async add({ point, camera, text }) {
       const checked = checkText(text)
-      const { next, comments } = read()
+      const { next, comments, damaged } = read()
       if (comments.length >= MAX_COMMENTS) throw new CommentError('full')
       const comment: Comment = {
         ...stamp(),
@@ -78,7 +117,7 @@ export function createLocalStore(): CommentStore {
         status: 'open',
         replies: [],
       }
-      write({ next: next + 1, comments: [...comments, comment] })
+      write({ next: next + 1, comments: [...comments, comment], damaged })
       return comment
     },
     async update(id, { text, status }) {

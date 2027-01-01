@@ -5,7 +5,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { takeInvite } from '@/hooks/useAuthentication'
+import { session, takeInvite } from '@/hooks/useAuthentication'
 import { ViewerLayout } from '@/layouts/ViewerLayout'
 import { publicApi } from '@/lib/axiosInstance'
 import { fakeServer, type Call } from '@/lib/axiosInstance/fakeServer'
@@ -210,8 +210,12 @@ it('shows the comments of this browser until a room is started', async () => {
 
 it.each([
   [{ detail: 'No new rooms left today.' }, 'No new rooms left today. Try again tomorrow.'],
+  [
+    { detail: 'Ten already.', reason: 'address' },
+    'This network has started 10 rooms today, which is the most. Try again tomorrow.',
+  ],
   [undefined, 'Too many requests. Wait a minute, then try again.'],
-])('tells the two limits apart: %s', async (data, words) => {
+])('tells the limits apart: %s', async (data, words) => {
   room.first = ({ url }) => (url === '/api/rooms' ? [429, data] : null)
   const user = open()
   const start = await screen.findByRole<HTMLButtonElement>('button', { name: 'Start a room' })
@@ -393,6 +397,8 @@ it('without an API, has no rooms and asks nothing', async () => {
 })
 
 const savedGuest = () => JSON.parse(localStorage.getItem('drift.guest') ?? 'null')
+const saveAs = (role: Role) =>
+  localStorage.setItem('drift.guest', JSON.stringify({ guestKey: role, role, invites: {} }))
 
 it('leaves a room after a question to the lead, and shows the comments of this browser again', async () => {
   await createLocalStore().add({ point: [0, 0, 0], camera, text: 'Mine only' })
@@ -426,6 +432,70 @@ it.each<Role>(['Viewer', 'Reviewer'])('lets a %s leave without a question', asyn
   await user.click(await screen.findByRole('button', { name: 'Leave room' }))
   expect(await screen.findByRole('button', { name: 'Start a room' })).toBeTruthy()
   expect(savedGuest()).toBeNull()
+})
+
+/** Holds back the answer to a join until the test lets it go. */
+function slowJoin(answer: Answer) {
+  let letGo!: () => void
+  const wait = new Promise<Answer>((done) => (letGo = () => done(answer)))
+  room.first = ({ url }) => (url === '/api/rooms/join' ? wait : null)
+  return () => act(async () => letGo())
+}
+
+const OTHER: Answer = [
+  200,
+  {
+    guestKey: 'Other',
+    token: `x.${btoa('{"guestId":"Other","roomId":"other"}')}.x`,
+    role: 'Reviewer',
+  },
+]
+
+it.each<[string, Answer]>([
+  ['good', OTHER],
+  ['bad', [404]],
+])('stays out of every room after leaving during a slow join with a %s invite', async (invite, late) => {
+  const answer = slowJoin(late)
+  saveAs('Reviewer')
+  sessionStorage.setItem('drift.invite', invite)
+  useAuth.setState({ guestKey: 'Reviewer', savedRole: 'Reviewer', invite })
+  const user = open()
+  await waitFor(() => expect(count('POST', '/api/rooms/join')).toBe(1))
+  await user.click(screen.getByRole('button', { name: 'Leave room' }))
+  await answer()
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(screen.getByRole('button', { name: 'Start a room' })).toBeTruthy()
+  expect(savedGuest()).toBeNull()
+  expect(sessionStorage).toHaveLength(0)
+  expect(useAuth.getState()).toMatchObject({
+    guestKey: null,
+    invite: null,
+    offer: null,
+    session: null,
+    notice: null,
+  })
+})
+
+it('still joins when the old room turns out to be closed during a slow join', async () => {
+  const answer = slowJoin(OTHER)
+  saveAs('Lead')
+  useAuth.setState({ guestKey: 'Lead', savedRole: 'Lead', invite: 'other' })
+  open()
+  await waitFor(() => expect(count('POST', '/api/rooms/join')).toBe(1))
+  const join = room.first!
+  room.first = (call) => (call.url === '/api/sessions' ? [404] : join(call))
+  await act(() => session.renew().catch(() => {}))
+  expect(useAuth.getState()).toMatchObject({ guestKey: null, invite: 'other' })
+  await answer()
+  await waitFor(() => expect(savedGuest()).toMatchObject({ guestKey: 'Other' }))
+  expect(screen.queryByText(/^This room has closed/)).toBeNull()
+})
+
+it('forgets the offer of another room on leaving', () => {
+  const offer = { guestKey: 'Other', token: 'x', role: 'Reviewer' as const }
+  useAuth.setState({ guestKey: 'Lead', savedRole: 'Lead', offer })
+  useAuth.getState().leave()
+  expect(useAuth.getState().offer).toBeNull()
 })
 
 it('asks a lead before the invite of another room replaces the key', async () => {

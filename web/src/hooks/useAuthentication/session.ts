@@ -40,9 +40,9 @@ function ask(viewAs: Role | undefined) {
 
 /** The room has closed. If a place in another one is waiting, nothing is lost by taking it. */
 function lose() {
-  const { offer, enter, leave } = useAuth.getState()
+  const { offer, enter, closed } = useAuth.getState()
   if (offer) enter(offer)
-  else leave(CLOSED)
+  else closed(CLOSED)
 }
 
 /** The running request, unless it is for a room that this guest has left. */
@@ -69,10 +69,15 @@ export async function viewAs(role: Role) {
 
 /** Uses the invite if there is one, or the key from an earlier visit. Rejects if it can be tried again. */
 export async function openRoom() {
-  const { invite, guestKey, savedRole, enter, holdOffer, refuseInvite } = useAuth.getState()
+  const { invite, enter, holdOffer, refuseInvite } = useAuth.getState()
   if (invite) {
+    // Leaving forgets the invite. An answer that comes after that is for nobody.
+    const isStill = () => useAuth.getState().invite === invite
     try {
-      const answer = await joinRoom(invite, guestKey)
+      const answer = await joinRoom(invite, useAuth.getState().guestKey)
+      if (!isStill()) return true
+      // Read again: the old room can have closed in the meantime.
+      const { guestKey, savedRole } = useAuth.getState()
       // Another key is another room. A lead's key can't be had again, so ask first. Ask also when
       // the role is not known.
       const canLose = savedRole === 'Viewer' || savedRole === 'Reviewer'
@@ -82,13 +87,14 @@ export async function openRoom() {
       }
       holdOffer(answer)
     } catch (error) {
+      if (!isStill()) return true
       const status = statusOf(error)
       if (status === 409) refuseInvite(NO_PLACE)
       else if (status === 404 || status === 400) refuseInvite(BAD_INVITE)
       else throw error
     }
   }
-  if (guestKey) {
+  if (useAuth.getState().guestKey) {
     try {
       await renew()
     } catch (error) {

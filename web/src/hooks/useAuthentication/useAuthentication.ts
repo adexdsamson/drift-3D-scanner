@@ -8,10 +8,15 @@ import { BUSY, openRoom, viewAs } from './session'
 
 const NO_ROOMS = 'No new rooms left today. Try again tomorrow.'
 
-/** Two limits answer 429. Only the one on new rooms says why. */
+const NO_ROOMS_HERE =
+  'This network has started 10 rooms today, which is the most. Try again tomorrow.'
+
+/** Three limits answer 429. Only the two on new rooms say why. */
 function whyNoRoom(error: unknown) {
   if (statusOf(error) !== 429) return 'Couldn’t start a room. Try again.'
-  return isAxiosError(error) && error.response?.data?.detail ? NO_ROOMS : BUSY
+  const why = isAxiosError(error) ? error.response?.data : undefined
+  if (why?.reason === 'address') return NO_ROOMS_HERE
+  return why?.detail ? NO_ROOMS : BUSY
 }
 
 /** The guest's place in a room: opens it, starts one, and changes the role in effect. */

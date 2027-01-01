@@ -30,6 +30,7 @@ public static class CommentEndpoints
     private const int CommentsPerRoom = 100;
     private const int RepliesPerComment = 50;
     private const int HistoryLength = 100;
+    private const int HistoryPerRoom = 500;
 
     /// <summary>Far more than any mine's coordinates, in metres.</summary>
     private const double MaxCoordinate = 1e9;
@@ -94,7 +95,7 @@ public static class CommentEndpoints
         room.NextCommentNumber++;
         db.Comments.Add(comment); // This also gives it an Id.
         AddHistory(db, comment, comment.AuthorName, "added", clock);
-        await db.SaveChangesAsync(cancel);
+        await SaveWithHistory(db, actor.RoomId, cancel);
         await transaction.CommitAsync(cancel);
 
         return Results.Ok(ToJson(comment));
@@ -130,7 +131,7 @@ public static class CommentEndpoints
             comment.Status = status.Value;
             AddHistory(db, comment, guestName, status == CommentStatus.Resolved ? "resolved" : "reopened", clock);
         }
-        await db.SaveChangesAsync(cancel);
+        await SaveWithHistory(db, actor.RoomId, cancel);
         await transaction.CommitAsync(cancel);
 
         return Results.Ok(ToJson(comment));
@@ -149,7 +150,7 @@ public static class CommentEndpoints
 
         db.Comments.Remove(comment); // Its replies go with it. Its history stays.
         AddHistory(db, comment, await GuestName(db, actor, cancel), "deleted", clock);
-        await db.SaveChangesAsync(cancel);
+        await SaveWithHistory(db, actor.RoomId, cancel);
         await transaction.CommitAsync(cancel);
 
         return Results.NoContent();
@@ -182,7 +183,7 @@ public static class CommentEndpoints
         };
         db.Replies.Add(reply);
         AddHistory(db, comment, reply.AuthorName, "replied", clock);
-        await db.SaveChangesAsync(cancel);
+        await SaveWithHistory(db, actor.RoomId, cancel);
         await transaction.CommitAsync(cancel);
 
         return Results.Ok(ToJson(reply));
@@ -220,6 +221,20 @@ public static class CommentEndpoints
             CommentNumber = comment.Number,
             At = clock.GetUtcNow(),
         });
+
+    /// <summary>
+    /// Saves, and deletes the oldest history that is too much for one room. Call it while the room is
+    /// locked and before the commit, so that the count is right.
+    /// </summary>
+    private static async Task SaveWithHistory(AppDb db, Guid roomId, CancellationToken cancel)
+    {
+        await db.SaveChangesAsync(cancel);
+        await db.AuditEntries
+            .Where(a => a.RoomId == roomId)
+            .OrderByDescending(a => a.At).ThenByDescending(a => a.Id)
+            .Skip(HistoryPerRoom)
+            .ExecuteDeleteAsync(cancel);
+    }
 
     /// <summary>
     /// Removes spaces and line ends around the text. The web app's trim also removes the invisible

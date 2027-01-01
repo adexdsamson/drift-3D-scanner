@@ -4,8 +4,10 @@ import { Button } from '@/components/ui/button'
 import { useComments } from '@/services/comments/hooks'
 import { usePolling } from '@/services/polling'
 import type { Comment } from '@/types/comment'
+import type { Search } from './useSearch'
 
 const NONE: Comment[] = []
+const NO_IDS: string[] = []
 
 /** Why a comment is not in the list any more: it was deleted, or this is another room's list. */
 export type Gone = 'deleted' | 'moved'
@@ -29,40 +31,73 @@ function useRows(comments: Comment[], room: string, keep: string[]) {
 /** The comments, or why there are none to show. */
 export function CommentList({
   emptyHint,
-  keep = [],
+  keep = NO_IDS,
+  search = null,
+  onClearSearch,
   children,
 }: {
   emptyHint: string
   /** Comments to keep a row for if they go. */
   keep?: string[]
-  children: (comment: Comment, gone: Gone | undefined) => ReactNode
+  search?: Search
+  onClearSearch?: () => void
+  /** Gets every comment. The ones that the search leaves out are hidden, so they keep their state. */
+  children: (comment: Comment, gone: Gone | undefined, hidden: boolean) => ReactNode
 }) {
   const comments = useComments()
 
   const { room } = usePolling()
   const rows = useRows(comments.data ?? NONE, room, keep)
 
-  if (rows.length) return rows.map(({ comment, why }) => children(comment, why))
-  if (comments.isPending) return null
+  const places = search && new Map(search.found.map(({ id }, place) => [id, place]))
+  const placeOf = ({ id }: Comment) => places?.get(id) ?? rows.length
+  const ordered = places ? [...rows].sort((a, b) => placeOf(a.comment) - placeOf(b.comment)) : rows
+
   return (
-    <div className="grid justify-items-center gap-2 px-4 py-8 text-center">
-      {comments.data ? (
-        <>
-          <h3 className="text-xl leading-[26px] font-semibold tracking-[-0.015em]">
-            No comments yet
-          </h3>
-          <p className="max-w-[32ch] text-sm text-muted-foreground">{emptyHint}</p>
-        </>
-      ) : (
-        <>
+    <>
+      {rows.length > 0 && search?.found.length === 0 && (
+        <Message title="No matches" body={`No comment mentions “${search.text}”.`}>
+          <Button size="sm" variant="secondary" onClick={onClearSearch}>
+            Clear search
+          </Button>
+        </Message>
+      )}
+      {ordered.map(({ comment, why }) => {
+        const isOut = places !== null && !places.has(comment.id)
+        // A row with an open form always shows, or people could lose sight of what they typed.
+        return children(comment, why, isOut && !keep.includes(comment.id))
+      })}
+      {rows.length === 0 && comments.data && <Message title="No comments yet" body={emptyHint} />}
+      {rows.length === 0 && comments.isError && !comments.data && (
+        <div className={MESSAGE}>
           <p role="alert" className="text-sm">
             Couldn’t load the comments.
           </p>
           <Button size="sm" onClick={() => comments.refetch()}>
             Try again
           </Button>
-        </>
+        </div>
       )}
+    </>
+  )
+}
+
+const MESSAGE = 'grid justify-items-center gap-2 px-4 py-8 text-center'
+
+function Message({
+  title,
+  body,
+  children,
+}: {
+  title: string
+  body: string
+  children?: ReactNode
+}) {
+  return (
+    <div className={MESSAGE}>
+      <h3 className="text-xl leading-[26px] font-semibold tracking-[-0.015em]">{title}</h3>
+      <p className="max-w-[32ch] text-sm wrap-anywhere text-muted-foreground">{body}</p>
+      {children}
     </div>
   )
 }

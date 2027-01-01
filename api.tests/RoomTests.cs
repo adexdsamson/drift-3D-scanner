@@ -1,6 +1,9 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
+using Drift.Api.Auth;
 using Drift.Api.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -317,6 +320,96 @@ public class RoomTests(ApiFactory api) : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.TooManyRequests, answer.StatusCode);
     }
 
+    [Fact]
+    public async Task Room_11_today_from_one_address_is_429_and_says_why()
+    {
+        await using var noon = await ApiWithRooms(today: 0, yesterday: 0);
+        var http = noon.CreateClient();
+
+        var first10 = await CreateRooms(http, 10);
+        var room11 = await http.PostAsync("/api/rooms", null, cancel);
+        var otherAddress = await CreateRooms(noon.CreateClient(), 1);
+
+        Assert.All(first10, status => Assert.Equal(HttpStatusCode.OK, status));
+        Assert.Equal(HttpStatusCode.TooManyRequests, room11.StatusCode);
+        var problem = await room11.Content.ReadFromJsonAsync<JsonElement>(cancel);
+        Assert.Equal("address", problem.GetProperty("reason").GetString());
+        Assert.Contains("10 rooms", problem.GetProperty("detail").GetString());
+        Assert.Equal([HttpStatusCode.OK], otherAddress);
+    }
+
+    [Fact]
+    public async Task Full_day_does_not_blame_the_address()
+    {
+        await using var full = await ApiWithRooms(today: 200, yesterday: 0);
+
+        var answer = await full.CreateClient().PostAsync("/api/rooms", null, cancel);
+
+        var problem = await answer.Content.ReadFromJsonAsync<JsonElement>(cancel);
+        Assert.False(problem.TryGetProperty("reason", out _));
+        Assert.Contains("No new rooms left today", problem.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task Address_limit_holds_when_many_ask_at_once_and_refusals_use_up_nothing()
+    {
+        await using var noon = await ApiWithRooms(today: 0, yesterday: 0);
+        var http = noon.CreateClient();
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, 30).Select(_ => http.PostAsync("/api/rooms", null, cancel)));
+
+        Assert.Equal(10, answers.Count(a => a.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(20, answers.Count(a => a.StatusCode == HttpStatusCode.TooManyRequests));
+        await using var db = noon.OpenDb();
+        Assert.Equal(10, await db.Rooms.CountAsync(cancel)); // All that the limit of 200 counts.
+    }
+
+    [Fact]
+    public async Task Address_can_start_rooms_again_the_next_day()
+    {
+        var clock = new MovingClock(new DateTimeOffset(2027, 1, 2, 23, 59, 59, TimeSpan.Zero));
+        await using var late = new ApiFactory { Clock = clock };
+        var http = late.CreateClient();
+        await CreateRooms(http, 10);
+        Assert.Equal([HttpStatusCode.TooManyRequests], await CreateRooms(http, 1));
+
+        clock.Now = clock.Now.AddSeconds(1); // Midnight UTC.
+
+        Assert.Equal([HttpStatusCode.OK], await CreateRooms(http, 1));
+    }
+
+    [Fact]
+    public async Task One_ip_v6_network_shares_the_address_limit()
+    {
+        await using var noon = await ApiWithRooms(today: 0, yesterday: 0);
+        var http = noon.CreateDefaultClient();
+
+        for (var i = 1; i <= 10; i++) Assert.Equal(HttpStatusCode.OK, await CreateFrom($"2001:db8:1:2::{i}"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await CreateFrom("2001:db8:1:2:ffff::1"));
+        Assert.Equal(HttpStatusCode.OK, await CreateFrom("2001:db8:1:3::1"));
+
+        async Task<HttpStatusCode> CreateFrom(string address)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/rooms");
+            request.Headers.Add("X-Forwarded-For", address);
+            return (await http.SendAsync(request, cancel)).StatusCode;
+        }
+    }
+
+    [Fact]
+    public async Task Address_is_stored_only_as_a_keyed_hash()
+    {
+        var http = api.CreateDefaultClient();
+        http.DefaultRequestHeaders.Add("X-Forwarded-For", "198.51.100.77");
+        var roomId = RoomId((await new RoomClient(http).CreateRoom()).Token);
+
+        await using var db = api.OpenDb();
+        var creator = (await db.Rooms.SingleAsync(r => r.Id == roomId, cancel)).CreatorHash;
+        Assert.Matches("^[0-9A-F]{64}$", creator);
+        // There are few addresses, so a hash without a key could be reversed by trying them all.
+        Assert.NotEqual(Secrets.Hash("198.51.100.77"), creator);
+    }
+
     [Theory]
     [InlineData(null, HttpStatusCode.OK)]
     [InlineData(ApiFactory.SiteUrl, HttpStatusCode.OK)]
@@ -384,6 +477,19 @@ public class RoomTests(ApiFactory api) : IClassFixture<ApiFactory>
         {
             for (var i = 0; i < count; i++) db.Rooms.Add(new Room { CreatedAt = createdAt, LastActiveAt = createdAt });
         }
+    }
+
+    private async Task<List<HttpStatusCode>> CreateRooms(HttpClient http, int count)
+    {
+        var answers = new List<HttpStatusCode>();
+        for (var i = 0; i < count; i++) answers.Add((await http.PostAsync("/api/rooms", null, cancel)).StatusCode);
+        return answers;
+    }
+
+    private class MovingClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     private static Guid RoomId(string token) => Guid.Parse(RoomClient.Claim(token, "roomId"));

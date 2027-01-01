@@ -21,6 +21,12 @@ public class Room
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset LastActiveAt { get; set; }
 
+    /// <summary>
+    /// Who started it, to count the rooms of one address on one day. A keyed hash, never the address.
+    /// Null for a room from before this was noted.
+    /// </summary>
+    public string? CreatorHash { get; set; }
+
     /// <summary>The number for the next comment. It only goes up, so a deleted comment's number is never used again.</summary>
     public int NextCommentNumber { get; set; } = 1;
 }

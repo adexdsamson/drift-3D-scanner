@@ -30,6 +30,8 @@ type CommentRowProps = {
   onWriting?: (id: string, writing: boolean) => void
   /** The form of a comment that is gone was closed, and the row goes away. */
   onGoneClosed?: () => void
+  /** Out of sight, but it keeps its state. */
+  hidden?: boolean
   onShow: () => void
   /**
    * Leave any of these out to hide its button. The forms stay open if they reject, and if one is
@@ -50,6 +52,7 @@ export function CommentRow({
   gone,
   onWriting,
   onGoneClosed,
+  hidden,
   onShow,
   onReply,
   onEdit,
@@ -95,6 +98,7 @@ export function CommentRow({
   return (
     <article
       ref={row}
+      hidden={hidden}
       aria-label={`Comment ${comment.number} by ${comment.authorName}`}
       data-selected={Boolean(selection)}
       className="group/row grid grid-cols-[28px_minmax(0,1fr)] gap-3 rounded-sm px-2 py-3 not-first:shadow-[0_-1px_0_var(--border)] data-[selected=true]:bg-secondary data-[selected=true]:shadow-none"

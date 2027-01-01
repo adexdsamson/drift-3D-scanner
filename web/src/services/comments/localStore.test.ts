@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { NewComment } from '@/types/comment'
-import { createLocalStore, STORAGE_KEY } from './localStore'
+import { BACKUP_KEY, createLocalStore, STORAGE_KEY } from './localStore'
 
 const input = (text = 'Seepage on the east wall'): NewComment => ({
   point: [600000.25, 5100000.5, 300.125],
@@ -46,6 +46,73 @@ it.each(['{not json', 'null', '[]', '{"next":2,"comments":[{"id":"x"}]}', '{"nex
     expect(await store.list()).toHaveLength(1)
   },
 )
+
+/** Three comments, with the second one damaged. Returns what is stored. */
+async function damageOne() {
+  const store = createLocalStore()
+  for (const text of ['one', 'two', 'three']) await store.add(input(text))
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!)
+  delete saved.comments[1].camera
+  const raw = JSON.stringify(saved)
+  localStorage.setItem(STORAGE_KEY, raw)
+  return raw
+}
+
+it('keeps the good comments when one is damaged, and a copy of everything', async () => {
+  const raw = await damageOne()
+  const store = createLocalStore()
+  expect((await store.list()).map((c) => c.text)).toEqual(['one', 'three'])
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(raw) // Reading changes nothing.
+
+  expect(await store.add(input('four'))).toMatchObject({ number: 4 })
+  expect((await store.list()).map((c) => c.text)).toEqual(['one', 'three', 'four'])
+  expect(localStorage.getItem(BACKUP_KEY)).toBe(raw)
+
+  await store.add(input('five'))
+  expect(localStorage.getItem(BACKUP_KEY)).toBe(raw)
+})
+
+it('does not give the number of a damaged comment to a new one', async () => {
+  await damageOne()
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!)
+  const comments = [saved.comments[0], saved.comments[1]]
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ comments }))
+  expect(await createLocalStore().add(input())).toMatchObject({ number: 3 })
+})
+
+it.each(['{not json', 'null', '{"next":2,"comments":[{"id":"x"}]}'])(
+  'copies what it can not read before the first change: %s',
+  async (stored) => {
+    localStorage.setItem(STORAGE_KEY, stored)
+    await createLocalStore().add(input())
+    expect(localStorage.getItem(BACKUP_KEY)).toBe(stored)
+  },
+)
+
+it('keeps the copy of earlier damage too', async () => {
+  for (const stored of ['{first', '{second', '{second']) {
+    localStorage.setItem(STORAGE_KEY, stored)
+    await createLocalStore().add(input())
+  }
+  expect(localStorage.getItem(BACKUP_KEY)).toBe('{first')
+  expect(localStorage.getItem(`${BACKUP_KEY}.2`)).toBe('{second')
+  expect(localStorage).toHaveLength(3)
+})
+
+it('does not overwrite damaged comments that it can not copy', async () => {
+  const raw = await damageOne()
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('full', 'QuotaExceededError')
+  })
+  await expect(createLocalStore().add(input())).rejects.toThrow()
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(raw)
+})
+
+it('makes no copy when nothing is damaged', async () => {
+  await createLocalStore().add(input())
+  await createLocalStore().add(input())
+  expect(localStorage).toHaveLength(1)
+})
 
 it('never uses a number again, even the last one', async () => {
   const store = createLocalStore()

@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CommentPanel, PANEL_INSET } from '@/components/layouts/CommentPanel/CommentPanel'
 import { CommentSheet, SHEET_INSET } from '@/components/layouts/CommentPanel/CommentSheet'
 import { Pins } from '@/components/layouts/ScanViewer/Pins'
+import { ScanBoundary } from '@/components/layouts/ScanViewer/ScanBoundary'
 import { ScanView, type ScanViewHandle } from '@/components/layouts/ScanViewer/ScanView'
 import { ViewControls } from '@/components/layouts/ScanViewer/ViewControls'
 import { RoomControls } from '@/components/layouts/RoomControls/RoomControls'
@@ -26,43 +27,55 @@ function Review({ sample }: { sample: Scan }) {
   const phone = useIsPhone()
   const comments = useComments().data ?? []
   const { pointSize, focus, panelOpen, selection, showComment, draft, startDraft } = useViewer()
+  const setQuery = useViewer((state) => state.setQuery)
   const setSheetOpen = useViewer((state) => state.setSheetOpen)
   const draftPoint = phone ? undefined : draft?.point
   const local = useViewer((state) => state.local)
   const leaveScan = useViewer((state) => state.leaveScan)
   const file = useLocalFile()
   const scan = local?.scan ?? sample
+  const [failed, setFailed] = useState<Scan | null>(null)
+  const canDraw = failed !== scan
   const canComment = !phone && !local
   const canAdd = useAccess().add && canComment
   const lowered = useHasRoomControls()
   const insetRight = panelOpen && canComment ? PANEL_INSET : 0
+  const insetBottom = phone && !local ? SHEET_INSET : 0
 
   // Or the page would fly to an old comment when it opens again.
   useEffect(() => leaveScan, [leaveScan])
 
   return (
     <main className="h-full">
-      <ScanView
-        ref={view}
+      <ScanBoundary
         scan={scan}
-        pointSize={pointSize}
-        focus={focus}
-        onPick={canAdd ? (point, camera) => startDraft({ point, camera }) : undefined}
+        onFail={() => setFailed(scan)}
         insetRight={insetRight}
-        insetBottom={phone && !local ? SHEET_INSET : 0}
+        insetBottom={insetBottom}
       >
-        {!local && (
-          <Pins
-            comments={comments}
-            selectedId={selection?.id}
-            draft={draftPoint}
-            onSelect={(comment) => {
-              showComment(comment)
-              if (phone) setSheetOpen(true) // or its words stay out of sight
-            }}
-          />
-        )}
-      </ScanView>
+        <ScanView
+          ref={view}
+          scan={scan}
+          pointSize={pointSize}
+          focus={focus}
+          onPick={canAdd ? (point, camera) => startDraft({ point, camera }) : undefined}
+          insetRight={insetRight}
+          insetBottom={insetBottom}
+        >
+          {!local && (
+            <Pins
+              comments={comments}
+              selectedId={selection?.id}
+              draft={draftPoint}
+              onSelect={(comment) => {
+                setQuery('') // or its row can be out of the results
+                showComment(comment)
+                if (phone) setSheetOpen(true) // or its words stay out of sight
+              }}
+            />
+          )}
+        </ScanView>
+      </ScanBoundary>
       <div className="pointer-events-none absolute top-20 left-3 grid max-w-[calc(100%-1.5rem)] justify-items-start gap-2 *:pointer-events-auto">
         <output className="material rounded-md px-3.5 py-2 text-[13px] tabular-nums empty:hidden">
           {draftPoint &&
@@ -72,16 +85,20 @@ function Review({ sample }: { sample: Scan }) {
       </div>
       {canComment && <RoomControls />}
       <SwitchRoomDialog />
-      <ViewControls
-        scan={scan}
-        legendOnly={phone}
-        file={file}
-        onReset={() => view.current?.resetView()}
-      />
+      {/* Without 3D they do nothing, except for the way back from a local file. */}
+      {(canDraw || local) && (
+        <ViewControls
+          scan={scan}
+          legendOnly={phone}
+          file={file}
+          onReset={() => view.current?.resetView()}
+        />
+      )}
       {/* Hidden, not removed, so that a narrower window or a local file does not lose a reply. */}
       <CommentPanel
         hidden={!canComment}
         lowered={lowered}
+        canPin={canDraw}
         onCancelDraft={() => view.current?.focus()}
       />
       {phone && !local && <CommentSheet />}
