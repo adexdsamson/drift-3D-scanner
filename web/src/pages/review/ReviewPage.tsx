@@ -76,7 +76,7 @@ function Review({ sample }: { sample: Scan }) {
           )}
         </ScanView>
       </ScanBoundary>
-      <div className="pointer-events-none absolute top-20 left-3 grid max-w-[calc(100%-1.5rem)] justify-items-start gap-2 *:pointer-events-auto">
+      <div className="pointer-events-none absolute top-23 left-3 grid max-w-[calc(100%-1.5rem)] justify-items-start gap-2 *:pointer-events-auto">
         <output className="material rounded-md px-3.5 py-2 text-[13px] tabular-nums empty:hidden">
           {draftPoint &&
             `E ${draftPoint[0].toFixed(2)}, N ${draftPoint[1].toFixed(2)}, height ${draftPoint[2].toFixed(2)} m`}

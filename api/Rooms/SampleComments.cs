@@ -4,7 +4,8 @@ namespace Drift.Api.Rooms;
 
 /// <summary>
 /// The comments in every new room. The positions are on web/public/sample.ply, each seen from
-/// inside the tunnel. Choose new ones when that file changes: RoomTests checks them.
+/// inside the tunnel. Choose new ones when that file changes: RoomTests checks them. It is a real
+/// mine, so the texts say only what the scan shows, and report no faults.
 /// </summary>
 public static class SampleComments
 {
@@ -12,12 +13,12 @@ public static class SampleComments
     {
         return
         [
-            Comment(1, [600052.527, 5100017.671, 303.2], [600049.2, 5100014.03, 303.18],
-                "Seepage on the east wall, about 1.6 m above the floor.", CommentStatus.Open),
-            Comment(2, [600038.063, 5100006.011, 305.755], [600035, 5100005.91, 302.8],
-                "Loose rock in the roof near the bend. Check before entry.", CommentStatus.Open),
-            Comment(3, [600050.015, 5100005.494, 301.5], [600045.5, 5100005.81, 303.26],
-                "Rubble on the floor at the junction. Cleared.", CommentStatus.Resolved),
+            Comment(1, [33.964, -53.415, 282.707], [31.56, -48.02, 282.9],
+                "Timber post where the drift splits. Is it still straight? Compare it with the next scan.", CommentStatus.Open),
+            Comment(2, [25.743, -46.235, 281.456], [29.34, -45.64, 282.8],
+                "The ground drops about 6 m behind this edge. Keep people back.", CommentStatus.Open),
+            Comment(3, [8.174, -21.064, 283.51], [11, -24.3, 282.7],
+                "Frames along the entrance passage. Checked.", CommentStatus.Resolved),
         ];
 
         CommentEntity Comment(int number, double[] point, double[] camera, string text, CommentStatus status) => new()

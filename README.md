@@ -13,8 +13,16 @@ This is a personal project. AI tools were used to build it.
 The demo is built for "UWB Measurements and 3D Model of a Mine Tunnel",
 [zenodo.org/records/18835599](https://zenodo.org/records/18835599), CC BY 4.0.
 
-`web/public/sample.ply` is **not** that scan yet. It is a synthetic tunnel from
-`scripts/make_synthetic_tunnel.py`, used until the real scan is added.
+`web/public/sample.ply` is the point cloud of that record, `Cave_Segment1.ply`, with fewer points:
+`scripts/prepare_sample.py` kept 925,919 of the 22,375,755 points, spread evenly over the file, to
+stay under 25 MB. Nothing else changed.
+
+- Coordinates: x, y and z as doubles, in metres. They are local, not on a mine or map grid, and the
+  record does not say which way is north. In the full scan x is -9.0 to 51.9, y -92.9 to 2.7 and
+  height 268.5 to 300.1. In the sample y ends at -1.9 and height at 299.9.
+- Colour: red, green and blue, 8 bits each. The viewer colours by height and does not show them yet.
+
+The comments in a new room are examples. They are not from the people who made the scan.
 
 ## Run it
 
@@ -109,7 +117,7 @@ they use the same words. It shows all of them, and the pins on the scan do not c
 
 - The search runs in your browser. The comments and the search text are not sent anywhere.
 - The first search downloads a small model (`Xenova/all-MiniLM-L6-v2`, about 23 MB) from
-  huggingface.co, and the program that runs it (about 15 MB, or 4 MB if the host compresses it) from
+  huggingface.co, which sends the browser to its file host (such as `us.aws.cdn.hf.co`), and the program that runs it (about 15 MB, or 4 MB if the host compresses it) from
   this site. Without a search, neither is downloaded. The browser normally keeps both.
 - Until the model is ready, and when it can't be loaded, search shows only the comments that have all
   of your words in their text or replies.
@@ -122,8 +130,8 @@ stand-in for the model, so check the real one by hand after a change to it:
 2. Search for "water leaking" and wait for "Closest in meaning first."
 3. "Seepage on the east wall" must be first.
 
-If the app says that search by meaning isn't available, look at the requests to huggingface.co in the
-browser's network tools.
+If the app says that search by meaning isn't available, look at the requests to huggingface.co and
+its file host in the browser's network tools.
 
 In `web/package.json`, `overrides` replaces `onnxruntime-node` with a small package. Only Node needs
 the real one, and on Linux its install script downloads large graphics card files.

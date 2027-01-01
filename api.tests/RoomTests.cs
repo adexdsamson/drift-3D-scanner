@@ -504,7 +504,7 @@ public class RoomTests(ApiFactory api) : IClassFixture<ApiFactory>
     private static double Distance(double[] a, double[] b) =>
         Math.Sqrt(a.Zip(b, (p, q) => (p - q) * (p - q)).Sum());
 
-    /// <summary>The points of web/public/sample.ply. It must have only x, y and z, as doubles.</summary>
+    /// <summary>The points of web/public/sample.ply. It must have x, y and z as doubles, then the colour.</summary>
     private static List<double[]> ReadSampleScan([CallerFilePath] string thisFile = "")
     {
         var file = Path.Combine(Path.GetDirectoryName(thisFile)!, "../web/public/sample.ply");
@@ -513,10 +513,10 @@ public class RoomTests(ApiFactory api) : IClassFixture<ApiFactory>
         var start = bytes.IndexOf(end) + end.Length;
         var header = Encoding.ASCII.GetString(bytes[..start]);
         Assert.Contains("binary_little_endian", header);
-        Assert.EndsWith("property double x\nproperty double y\nproperty double z\nend_header\n", header);
+        Assert.EndsWith("property double x\nproperty double y\nproperty double z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n", header);
 
         var points = new List<double[]>();
-        for (var i = start; i < bytes.Length; i += 24)
+        for (var i = start; i < bytes.Length; i += 27)
             points.Add([BitConverter.ToDouble(bytes[i..]), BitConverter.ToDouble(bytes[(i + 8)..]), BitConverter.ToDouble(bytes[(i + 16)..])]);
         return points;
     }

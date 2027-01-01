@@ -104,13 +104,16 @@ it('shows a local file for viewing only, without the comments of the sample', as
 
   expect(await screen.findByLabelText('scan of 7')).toBeTruthy()
   expect(screen.getByText('east drift.laz')).toBeTruthy()
-  expect(screen.queryByText(/Synthetic sample/)).toBeNull()
+  expect(screen.queryByRole('link', { name: 'CC BY 4.0' })).toBeNull()
   expect(pins()).toHaveLength(0)
   expect(screen.queryByRole('button', { name: 'Pick' })).toBeNull()
   expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull()
   expect(screen.queryByRole('button', { name: /^Comments/ })).toBeNull()
 
   await user.click(button('Back to the sample'))
+  const credit = screen.getByRole('link', { name: 'UWB Measurements and 3D Model of a Mine Tunnel' })
+  expect(credit.getAttribute('href')).toBe('https://zenodo.org/records/18835599')
+  expect(screen.getByRole('link', { name: 'CC BY 4.0' })).toBeTruthy()
   expect(screen.getByLabelText('scan of 1')).toBeTruthy()
   expect(pins()).toHaveLength(1)
   expect(screen.getByRole('complementary', { name: 'Comments' })).toBeTruthy()
