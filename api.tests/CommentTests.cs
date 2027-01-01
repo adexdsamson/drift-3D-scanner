@@ -56,7 +56,8 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
         .WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton(permissions)))
         .CreateClient());
 
-    // Who may do what. These use the real Permissions.
+    // Who may do what. These use the real Permissions. The sample comments of a new room belong to
+    // a sample author, so for every guest they are the comments of another.
 
     [Fact]
     public async Task Viewer_post_is_403()
@@ -84,6 +85,82 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equivalent(before, (await List(viewer))[0], strict: true);
         Assert.Empty(await History(viewer));
+    }
+
+    [Fact]
+    public async Task Reviewer_adds_a_comment_and_a_reply()
+    {
+        var reviewer = await NewReviewer((await real.CreateRoom()).Token);
+        var sample = (await List(reviewer))[0];
+
+        var added = await real.Post("/api/comments", NewComment("From a reviewer"), reviewer);
+        var replied = await real.Post($"/api/comments/{sample.Id}/replies", new { text = "Seen" }, reviewer);
+
+        Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, replied.StatusCode);
+        var comments = await List(reviewer);
+        Assert.Equal("From a reviewer", comments[^1].Text);
+        Assert.Equal("Seen", Assert.Single(comments[0].Replies).Text);
+    }
+
+    [Fact]
+    public async Task Reviewer_cannot_delete_even_their_own_comment()
+    {
+        var reviewer = await NewReviewer((await real.CreateRoom()).Token);
+        var own = await Add(reviewer, "Mine");
+
+        var response = await real.Send(HttpMethod.Delete, $"/api/comments/{own.Id}", reviewer);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains(await List(reviewer), c => c.Id == own.Id);
+    }
+
+    [Fact]
+    public async Task Reviewer_resolves_only_their_own_comment()
+    {
+        var reviewer = await NewReviewer((await real.CreateRoom()).Token);
+        var sample = (await List(reviewer))[0];
+        var own = await Add(reviewer, "Mine");
+
+        var others = await real.Send(HttpMethod.Patch, $"/api/comments/{sample.Id}", reviewer, new { status = "resolved" });
+        var mine = await real.Send(HttpMethod.Patch, $"/api/comments/{own.Id}", reviewer, new { status = "resolved" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, others.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+        var comments = await List(reviewer);
+        Assert.Equal("open", comments[0].Status);
+        Assert.Equal("resolved", comments[^1].Status);
+    }
+
+    [Fact]
+    public async Task Lead_resolves_and_deletes_the_comment_of_another()
+    {
+        var lead = (await real.CreateRoom()).Token;
+        var comment = await Add(await NewReviewer(lead), "From a reviewer");
+
+        var resolved = await real.Send(HttpMethod.Patch, $"/api/comments/{comment.Id}", lead, new { status = "resolved" });
+        Assert.Equal("resolved", (await RoomClient.Read<CommentJson>(resolved)).Status);
+
+        var deleted = await real.Send(HttpMethod.Delete, $"/api/comments/{comment.Id}", lead);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.DoesNotContain(await List(lead), c => c.Id == comment.Id);
+    }
+
+    [Fact]
+    public async Task Lead_edits_their_own_text_but_not_the_text_of_another()
+    {
+        var lead = (await real.CreateRoom()).Token;
+        var own = await Add(lead, "From the lead");
+        var others = await Add(await NewReviewer(lead), "From a reviewer");
+
+        var editOwn = await real.Send(HttpMethod.Patch, $"/api/comments/{own.Id}", lead, new { text = "Changed" });
+        var editOthers = await real.Send(HttpMethod.Patch, $"/api/comments/{others.Id}", lead, new { text = "Changed" });
+
+        Assert.Equal(HttpStatusCode.OK, editOwn.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, editOthers.StatusCode);
+        var comments = await List(lead);
+        Assert.Equal("Changed", comments.Single(c => c.Id == own.Id).Text);
+        Assert.Equal("From a reviewer", comments.Single(c => c.Id == others.Id).Text);
     }
 
     [Theory]
@@ -473,6 +550,9 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
         var lead = await real.CreateRoom();
         return (await real.Join(await real.Invite(lead.Token, "Viewer"))).Token;
     }
+
+    private async Task<string> NewReviewer(string leadToken) =>
+        (await real.Join(await real.Invite(leadToken, "Reviewer"))).Token;
 
     private async Task<CommentJson> Add(string token, string text) =>
         await RoomClient.Read<CommentJson>(await client.Post("/api/comments", NewComment(text), token));
