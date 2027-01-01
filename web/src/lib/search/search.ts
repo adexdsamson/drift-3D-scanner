@@ -1,4 +1,5 @@
 import type { Comment } from '@/types/comment'
+import { withPlainWords } from './mineTerms'
 
 /** Turns each text into a list of numbers. Texts with a similar meaning point the same way. */
 export type Embed = (texts: string[]) => Promise<number[][]>
@@ -29,7 +30,9 @@ export async function rank(query: string, comments: Comment[], embed?: Embed): P
   if (!wanted) return comments
   if (!embed) return comments.filter((comment) => mentions(comment, wanted))
 
-  const [target, ...vectors] = await embed([wanted, ...comments.flatMap(textsOf)])
+  // Only the model gets the plain words. The query stays as typed.
+  const texts = comments.flatMap(textsOf).map(withPlainWords)
+  const [target, ...vectors] = await embed([wanted, ...texts])
   let next = 0
   return comments
     .map((comment) => {

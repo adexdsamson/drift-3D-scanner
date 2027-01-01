@@ -116,6 +116,10 @@ pull request, with its own PostgreSQL, the built web app and the API in producti
 "Search comments" puts the comments that are closest in meaning to your words first, whether or not
 they use the same words. It shows all of them, and the pins on the scan do not change.
 
+- The small model does not know mine terms, so a small list helps it:
+  `web/src/lib/search/mineTerms.ts` gives it plain words for terms such as "seepage" (water leak).
+  The comments on screen and saved comments do not change, and terms that are not on the list stay
+  weak. Someone who knows mining should review the list.
 - The search runs in your browser. The comments and the search text are not sent anywhere.
 - The first search downloads a small model (`Xenova/all-MiniLM-L6-v2`, about 23 MB) from
   huggingface.co, which sends the browser to its file host (such as `us.aws.cdn.hf.co`), and the program that runs it (about 15 MB, or 4 MB if the host compresses it) from
@@ -131,9 +135,8 @@ stand-in for the model, so check the real one by hand after a change to it:
 2. Search for "water leaking" and wait for "Closest in meaning first."
 3. "Seepage on the east wall" should be first.
 
-**The current model fails this check.** "Loose rock in the roof" comes first (score 0.22) and the
-seepage second (0.06). The model and the app work, but this small model does not know the word
-"seepage". It does better with common words: "A pipe is dripping" scores 0.48 for the same search.
+With the mine-term list the check passes: the seepage scores 0.51 and "Loose rock in the roof" 0.22.
+This is because the list says that seepage is a water leak, not because the model knows the word.
 
 If the app says that search by meaning isn't available, look at the requests to huggingface.co and
 its file host in the browser's network tools.
