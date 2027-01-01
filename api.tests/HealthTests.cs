@@ -40,5 +40,7 @@ public class HealthTests(ApiFactory api) : IClassFixture<ApiFactory>
 
         response.Headers.TryGetValues("Access-Control-Allow-Origin", out var origins);
         Assert.Equal(allowed ? [origin] : [], origins ?? []);
+        // The browser may remember the answer for an hour, and not ask before each request.
+        if (allowed) Assert.Equal(["3600"], response.Headers.GetValues("Access-Control-Max-Age"));
     }
 }

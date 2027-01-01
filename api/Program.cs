@@ -73,7 +73,8 @@ builder.Services.AddAuthorizationBuilder()
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
     .WithOrigins(siteOrigin)
     .AllowAnyHeader()
-    .AllowAnyMethod()));
+    .AllowAnyMethod()
+    .SetPreflightMaxAge(TimeSpan.FromHours(1)))); // Or browsers ask for permission again every few seconds.
 
 var app = builder.Build();
 

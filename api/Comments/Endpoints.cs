@@ -28,7 +28,11 @@ public record HistoryEntry(
 public static class CommentEndpoints
 {
     private const int CommentsPerRoom = 100;
+    private const int RepliesPerComment = 50;
     private const int HistoryLength = 100;
+
+    /// <summary>Far more than any mine's coordinates, in metres.</summary>
+    private const double MaxCoordinate = 1e9;
 
     public static void MapComments(this WebApplication app)
     {
@@ -58,10 +62,10 @@ public static class CommentEndpoints
     private static async Task<IResult> AddComment(
         NewComment request, ClaimsPrincipal user, AppDb db, Permissions permissions, TimeProvider clock, CancellationToken cancel)
     {
-        var text = request.Text.Trim();
+        var text = Trim(request.Text);
         if (!IsGoodText(text)) return BadText();
         if (!IsPosition(request.Point) || !IsPosition(request.Camera.Position) || !IsPosition(request.Camera.Target))
-            return Results.Problem("A position is 3 finite numbers.", statusCode: StatusCodes.Status400BadRequest);
+            return Results.Problem("A position is 3 numbers from -1e9 to 1e9.", statusCode: StatusCodes.Status400BadRequest);
 
         var actor = Tokens.ReadActor(user);
         if (!permissions.CanAdd(actor)) return Results.Forbid();
@@ -99,7 +103,7 @@ public static class CommentEndpoints
     private static async Task<IResult> ChangeComment(
         Guid id, CommentPatch request, ClaimsPrincipal user, AppDb db, Permissions permissions, TimeProvider clock, CancellationToken cancel)
     {
-        var text = request.Text?.Trim();
+        var text = request.Text is null ? null : Trim(request.Text);
         var status = request.Status;
         if (text is null && status is null)
             return Results.Problem("Send a text, a status or both.", statusCode: StatusCodes.Status400BadRequest);
@@ -154,7 +158,7 @@ public static class CommentEndpoints
     private static async Task<IResult> AddReply(
         Guid id, NewReply request, ClaimsPrincipal user, AppDb db, Permissions permissions, TimeProvider clock, CancellationToken cancel)
     {
-        var text = request.Text.Trim();
+        var text = Trim(request.Text);
         if (!IsGoodText(text)) return BadText();
 
         var actor = Tokens.ReadActor(user);
@@ -164,6 +168,10 @@ public static class CommentEndpoints
         var comment = await FindComment(db, id, actor, cancel);
         if (comment is null) return Results.NotFound();
         if (!permissions.CanAdd(actor)) return Results.Forbid();
+
+        // The replies were read after the room was locked, so nobody else can add one before the commit.
+        if (comment.Replies.Count >= RepliesPerComment)
+            return Results.Problem("This comment is full at 50 replies.", statusCode: StatusCodes.Status409Conflict);
 
         var reply = new ReplyEntity
         {
@@ -187,7 +195,7 @@ public static class CommentEndpoints
 
         var entries = await db.AuditEntries
             .Where(a => a.RoomId == actor.RoomId)
-            .OrderByDescending(a => a.At).ThenBy(a => a.Id)
+            .OrderByDescending(a => a.At).ThenByDescending(a => a.Id)
             .Take(HistoryLength)
             .Select(a => new HistoryEntry(a.Id, a.GuestName, a.Action, a.CommentId, a.CommentNumber, a.At))
             .ToListAsync(cancel);
@@ -213,6 +221,21 @@ public static class CommentEndpoints
             At = clock.GetUtcNow(),
         });
 
+    /// <summary>
+    /// Removes spaces and line ends around the text. The web app's trim also removes the invisible
+    /// character U+FEFF, and C#'s Trim does not.
+    /// </summary>
+    private static string Trim(string text)
+    {
+        var start = 0;
+        var end = text.Length;
+        while (start < end && IsSpace(text[start])) start++;
+        while (end > start && IsSpace(text[end - 1])) end--;
+        return text[start..end];
+
+        static bool IsSpace(char c) => char.IsWhiteSpace(c) || c == '\uFEFF';
+    }
+
     /// <summary>For a comment and a reply, after Trim. PostgreSQL cannot store the character \0.</summary>
     private static bool IsGoodText(string text) =>
         text.Length is >= 1 and <= CommentEntity.MaxTextLength && !text.Contains('\0');
@@ -220,8 +243,9 @@ public static class CommentEndpoints
     private static IResult BadText() =>
         Results.Problem("A text has 1 to 500 characters.", statusCode: StatusCodes.Status400BadRequest);
 
-    /// <summary>A number that is too large for C#, such as 1e999, arrives as infinity.</summary>
-    private static bool IsPosition(double[] numbers) => numbers.Length == 3 && numbers.All(double.IsFinite);
+    /// <summary>The comparison is also false for infinity, which is how C# reads 1e999, and for NaN.</summary>
+    private static bool IsPosition(double[] numbers) =>
+        numbers.Length == 3 && numbers.All(n => Math.Abs(n) <= MaxCoordinate);
 
     private static Comment ToJson(CommentEntity c) => new(
         c.Id, c.Number, c.Point, new Camera(c.CameraPosition, c.CameraTarget), c.Text, c.Status,

@@ -251,6 +251,7 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
     [Theory]
     [InlineData("\"\"")]
     [InlineData("\"  \\n \"")]
+    [InlineData("\"\\ufeff \\ufeff\"")] // An invisible character that JavaScript trims too.
     [InlineData("null")]
     [InlineData("5")]
     [InlineData("\"a\\u0000b\"")] // PostgreSQL cannot store this character.
@@ -273,9 +274,16 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
         var token = (await client.CreateRoom()).Token;
         var text = new string('x', 500);
 
-        var comment = await Add(token, $"  {text}\n");
+        var padded = $" \uFEFF {text}\n\uFEFF";
+
+        var comment = await Add(token, padded);
+        var edited = await Patch(token, comment.Id, new { text = padded });
+        var reply = await RoomClient.Read<ReplyJson>(
+            await client.Post($"/api/comments/{comment.Id}/replies", new { text = padded }, token));
 
         Assert.Equal(text, comment.Text);
+        Assert.Equal(text, edited.Text);
+        Assert.Equal(text, reply.Text);
     }
 
     [Theory]
@@ -285,6 +293,9 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
     [InlineData("[1,2,null]", "[1,2,3]", "[1,2,3]")]
     [InlineData("[1,2,\"NaN\"]", "[1,2,3]", "[1,2,3]")]
     [InlineData("null", "[1,2,3]", "[1,2,3]")]
+    [InlineData("[1000000001,2,3]", "[1,2,3]", "[1,2,3]")]
+    [InlineData("[1,2,3]", "[1,-1000000001,3]", "[1,2,3]")]
+    [InlineData("[1,2,3]", "[1,2,3]", "[1,2,1e300]")]
     [InlineData("[1,2,3]", "[1,2]", "[1,2,3]")]
     [InlineData("[1,2,3]", "[1,-1e999,3]", "[1,2,3]")]
     [InlineData("[1,2,3]", "[1,2,3]", "[]")]
@@ -459,6 +470,61 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Position_of_one_billion_is_allowed()
+    {
+        var token = (await client.CreateRoom()).Token;
+        double[] far = [1e9, -1e9, 0];
+
+        var response = await client.Post("/api/comments",
+            new { text = "Far", point = far, camera = new { position = far, target = far } }, token);
+
+        Assert.Equal(far, (await RoomClient.Read<CommentJson>(response)).Point);
+    }
+
+    [Fact]
+    public async Task Reply_51_is_409()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var comments = await List(token);
+        await AddReplies(comments[0].Id, 49);
+
+        var reply50 = await Reply(token, comments[0].Id);
+        var reply51 = await Reply(token, comments[0].Id);
+        var otherComment = await Reply(token, comments[1].Id);
+
+        Assert.Equal(HttpStatusCode.OK, reply50.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, reply51.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, otherComment.StatusCode);
+        Assert.Equal(50, (await List(token))[0].Replies.Length);
+        Assert.Equal(2, (await History(token)).Length);
+    }
+
+    [Fact]
+    public async Task Reply_limit_holds_when_many_reply_at_once()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var comment = (await List(token))[0];
+        await AddReplies(comment.Id, 45);
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Reply(token, comment.Id)));
+
+        Assert.Equal(5, answers.Count(a => a.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(15, answers.Count(a => a.StatusCode == HttpStatusCode.Conflict));
+    }
+
+    [Fact]
+    public async Task Viewer_reply_to_a_full_comment_is_403()
+    {
+        var viewer = await NewViewer();
+        var comment = (await List(viewer))[0];
+        await AddReplies(comment.Id, 50);
+
+        var response = await real.Post($"/api/comments/{comment.Id}/replies", new { text = "Hi" }, viewer);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
     public async Task Comment_limit_and_numbers_hold_when_many_post_at_once()
     {
         var token = (await client.CreateRoom()).Token;
@@ -537,6 +603,20 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
         Assert.Equal(Enumerable.Range(2, 100).Reverse().Select(i => $"Guest {i}"), history.Select(h => h.GuestName));
     }
 
+    [Fact]
+    public async Task History_at_the_same_moment_has_the_newest_id_first()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var at = DateTimeOffset.UtcNow;
+        await using var db = api.OpenDb();
+        Guid[] ids = [.. Enumerable.Range(1, 5).Select(i => Guid.CreateVersion7(at.AddSeconds(i)))];
+        foreach (var id in ids)
+            db.AuditEntries.Add(new AuditEntry { Id = id, RoomId = RoomId(token), GuestName = "Guest", Action = "added", At = at });
+        await db.SaveChangesAsync(cancel);
+
+        Assert.Equal(ids.Reverse(), (await History(token)).Select(h => h.Id));
+    }
+
     private static object NewComment(string text = "Loose rock") => new { text, point = Point, camera = Camera };
 
     /// <summary>Sends this text as it is, also when it is not what C# would write.</summary>
@@ -565,6 +645,25 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
 
     private async Task<HistoryJson[]> History(string token) =>
         await RoomClient.Read<HistoryJson[]>(await real.Send(HttpMethod.Get, "/api/history", token));
+
+    private Task<HttpResponseMessage> Reply(string token, Guid commentId) =>
+        client.Post($"/api/comments/{commentId}/replies", new { text = "Hi" }, token);
+
+    private async Task AddReplies(Guid commentId, int count)
+    {
+        await using var db = api.OpenDb();
+        for (var i = 0; i < count; i++)
+        {
+            db.Replies.Add(new ReplyEntity
+            {
+                CommentId = commentId,
+                Text = "Hi",
+                AuthorName = "Test guest",
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+        }
+        await db.SaveChangesAsync(cancel);
+    }
 
     /// <summary>Adds comments straight to the database until the room has this many.</summary>
     private async Task FillRoom(string token, int count)
