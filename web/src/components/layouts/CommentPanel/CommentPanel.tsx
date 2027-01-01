@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useToaster } from '@/hooks/useToaster'
 import {
@@ -38,28 +38,26 @@ export function CommentPanel({ hidden = false, onCancelDraft }: CommentPanelProp
   const toast = useToaster()
   const [posted, setPosted] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<Comment | null>(null)
+  const [writing, setWriting] = useState<string[]>([])
   const heading = useRef<HTMLHeadingElement>(null)
   const showButton = useRef<HTMLButtonElement>(null)
   const hideButton = useRef<HTMLButtonElement>(null)
   const pressed = useRef(false)
   const deleteButton = useRef<HTMLButtonElement | null>(null)
 
-  /** The row goes away with a comment that someone deleted, so its own message would too. */
   async function change(request: Promise<unknown>, done: string) {
-    try {
-      await request
-    } catch (error) {
-      if (isGone(error)) toast(error.message)
-      throw error
-    }
+    await request
     toast(done)
   }
 
   async function post(text: string) {
     const comment = await add.mutateAsync({ ...draft!, text })
-    endDraft()
-    select(comment.id)
-    setPosted(comment.id)
+    // After a slow post, leave alone whatever the person is doing by now.
+    if (useViewer.getState().draft === draft) {
+      endDraft()
+      select(comment.id)
+      setPosted(comment.id)
+    }
     toast(`Comment ${comment.number} posted`)
   }
 
@@ -68,16 +66,30 @@ export function CommentPanel({ hidden = false, onCancelDraft }: CommentPanelProp
       await change(remove.mutateAsync(id), `Comment ${number} deleted`)
     } catch (error) {
       if (!isGone(error)) throw error
+      toast(error.message)
     }
   }
 
-  function toggle({ id, number, status }: Comment) {
+  async function toggle({ id, number, status }: Comment) {
     const next = status === 'open' ? 'resolved' : 'open'
-    return change(
-      update.mutateAsync({ id, status: next }),
-      `Comment ${number} ${next === 'open' ? 'reopened' : 'resolved'}`,
-    )
+    try {
+      await change(
+        update.mutateAsync({ id, status: next }),
+        `Comment ${number} ${next === 'open' ? 'reopened' : 'resolved'}`,
+      )
+    } catch (error) {
+      // The row is gone, so it can't say this itself. An open form stays, and does.
+      if (isGone(error)) toast(error.message)
+      throw error
+    }
   }
+
+  const onWriting = useCallback((id: string, isWriting: boolean) => {
+    setWriting((ids) => {
+      if (ids.includes(id) === isWriting) return ids
+      return isWriting ? [...ids, id] : ids.filter((other) => other !== id)
+    })
+  }, [])
 
   function setOpen(open: boolean) {
     setPanelOpen(open)
@@ -122,14 +134,17 @@ export function CommentPanel({ hidden = false, onCancelDraft }: CommentPanelProp
             Hide
           </Button>
         </div>
-        <div className="flex-1 overflow-auto overscroll-contain px-2 pb-2">
-          <CommentList emptyHint="Click a spot on the scan to pin the first one.">
-            {(comment) => (
+        <div data-scroll className="flex-1 overflow-auto overscroll-contain px-2 pb-2">
+          <CommentList emptyHint="Click a spot on the scan to pin the first one." keep={writing}>
+            {(comment, gone) => (
               <CommentRow
                 key={comment.id}
                 comment={comment}
                 selection={selection?.id === comment.id ? selection : null}
                 focused={posted === comment.id}
+                gone={gone}
+                onWriting={onWriting}
+                onGoneClosed={() => heading.current?.focus()}
                 onShow={() => showComment(comment)}
                 onReply={(text) =>
                   change(reply.mutateAsync({ id: comment.id, text }), 'Reply posted')

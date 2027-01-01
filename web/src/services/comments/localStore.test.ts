@@ -59,6 +59,15 @@ it('never uses a number again, even the last one', async () => {
   ])
 })
 
+it('never repeats a number when the saved next one is too low', async () => {
+  const store = createLocalStore()
+  await store.add(input())
+  await store.add(input())
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)!)
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...saved, next: 1 }))
+  expect(await store.add(input())).toMatchObject({ number: 3 })
+})
+
 it('changes only what the patch names', async () => {
   const store = createLocalStore()
   const added = await store.add(input())

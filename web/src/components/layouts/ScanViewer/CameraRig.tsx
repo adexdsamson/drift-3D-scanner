@@ -37,7 +37,14 @@ export type Rig = {
   centre: () => [x: number, y: number]
 }
 
-type Props = { scan: Scan; insetRight: number; insetBottom: number; ref: Ref<Rig> }
+type Props = {
+  scan: Scan
+  /** What takes the pointer for the camera. */
+  element?: HTMLElement
+  insetRight: number
+  insetBottom: number
+  ref: Ref<Rig>
+}
 
 /** Half the size of the scan, which is centred on 0,0,0. */
 function halfSize({ positions }: Scan): Vec3 {
@@ -48,7 +55,7 @@ function halfSize({ positions }: Scan): Vec3 {
   return half
 }
 
-export function CameraRig({ scan, insetRight, insetBottom, ref }: Props) {
+export function CameraRig({ scan, element, insetRight, insetBottom, ref }: Props) {
   const get = useThree((state) => state.get)
   const invalidate = useThree((state) => state.invalidate)
   const size = useThree((state) => state.size)
@@ -161,6 +168,7 @@ export function CameraRig({ scan, insetRight, insetBottom, ref }: Props) {
   return (
     <OrbitControls
       ref={controls}
+      domElement={element}
       makeDefault
       enableDamping={false}
       minDistance={near}

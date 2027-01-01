@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState } from 'react'
-import type { KeyboardEvent, PointerEvent, ReactNode, Ref, RefObject } from 'react'
+import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { toFile, toScene } from '@/lib/scan/recentre'
 import { clickOf, flickSpeed, movePress, startPress, type Press } from '@/lib/scan/pick'
@@ -59,7 +59,8 @@ export function ScanView({
 }: ScanViewProps) {
   const rig = useRef<Rig>(null)
   const press = useRef<Press | null>(null)
-  const root = useRef<HTMLDivElement>(null)
+  const [root, setRoot] = useState<HTMLDivElement | null>(null)
+  const turned = useRef(false)
   const [marks] = useState<Marks>(() => new Map())
   const { offset } = scan
 
@@ -67,9 +68,9 @@ export function ScanView({
     ref,
     () => ({
       resetView: () => rig.current?.flyHome(),
-      focus: () => root.current?.focus(),
+      focus: () => root?.focus(),
     }),
-    [],
+    [root],
   )
 
   function pick(x: number, y: number, reaches: number[]) {
@@ -81,9 +82,9 @@ export function ScanView({
     press.current = null
     if (!rig.current) return
     rig.current.stop()
-    // A second finger makes it a zoom. A press on a pin belongs to the pin.
+    // A second finger makes it a zoom.
+    turned.current = !event.isPrimary
     if (!event.isPrimary || event.button !== 0) return
-    if (!(event.target instanceof HTMLCanvasElement)) return
     const { pointerId, clientX, clientY, timeStamp } = event
     press.current = startPress(pointerId, clientX, clientY, timeStamp, rig.current.pose())
   }
@@ -91,6 +92,7 @@ export function ScanView({
   function onPointerMove(event: PointerEvent) {
     if (press.current?.pointerId !== event.pointerId) return
     press.current = movePress(press.current, event.clientX, event.clientY, event.timeStamp)
+    turned.current ||= press.current.dragged
   }
 
   function onPointerUp(event: PointerEvent) {
@@ -105,14 +107,23 @@ export function ScanView({
       if (speed && !panned) rig.current?.flick(speed)
       return
     }
+    // A click on a mark belongs to the mark.
+    if (!(event.target instanceof HTMLCanvasElement)) return
     const canvas = event.currentTarget.getBoundingClientRect()
     rig.current?.cutTo(click.view)
     pick(click.at[0] - canvas.left, click.at[1] - canvas.top, CLICK_REACH)
   }
 
+  /** A drag or a pinch that began on a pin also ends in a click on it. */
+  function onClick(event: MouseEvent) {
+    const fromKeyboard = event.detail === 0
+    if (turned.current && !fromKeyboard) event.stopPropagation()
+  }
+
   function onWheel() {
     rig.current?.stop()
     press.current = null // or its click would undo the zoom
+    turned.current = true
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -130,7 +141,7 @@ export function ScanView({
 
   return (
     <div
-      ref={root}
+      ref={setRoot}
       role="application"
       tabIndex={0}
       aria-label={`3D scan. Arrow keys rotate, plus and minus zoom, 0 resets the view${
@@ -141,12 +152,20 @@ export function ScanView({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={() => (press.current = null)}
+      onClickCapture={onClick}
       onWheelCapture={onWheel}
       onKeyDown={onKeyDown}
     >
       <Canvas frameloop="demand" camera={{ up: [0, 0, 1], fov: 50 }}>
         <ScanPoints scan={scan} pointSize={pointSize} />
-        <CameraRig ref={rig} scan={scan} insetRight={insetRight} insetBottom={insetBottom} />
+        <CameraRig
+          ref={rig}
+          scan={scan}
+          // Not the canvas, or a pin would block a zoom or a drag that starts on it.
+          element={root ?? undefined}
+          insetRight={insetRight}
+          insetBottom={insetBottom}
+        />
         <Focus rig={rig} focus={focus} offset={offset} />
         <PlaceMarks marks={marks} offset={offset} />
       </Canvas>

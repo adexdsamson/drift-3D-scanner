@@ -19,6 +19,7 @@ function Review({ scan }: { scan: Scan }) {
   const phone = useIsPhone()
   const comments = useComments().data ?? []
   const { pointSize, focus, panelOpen, selection, showComment, draft, startDraft } = useViewer()
+  const setSheetOpen = useViewer((state) => state.setSheetOpen)
   const draftPoint = phone ? undefined : draft?.point
   const insetRight = panelOpen && !phone ? PANEL_INSET : 0
 
@@ -37,7 +38,10 @@ function Review({ scan }: { scan: Scan }) {
           comments={comments}
           selectedId={selection?.id}
           draft={draftPoint}
-          onSelect={showComment}
+          onSelect={(comment) => {
+            showComment(comment)
+            if (phone) setSheetOpen(true) // or its words stay out of sight
+          }}
         />
       </ScanView>
       <output className="material absolute top-20 left-3 rounded-md px-3.5 py-2 text-[13px] tabular-nums empty:hidden">

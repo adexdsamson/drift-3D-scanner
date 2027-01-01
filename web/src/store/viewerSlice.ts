@@ -14,6 +14,9 @@ type ViewerState = {
   focusOn: (pose: CameraPose) => void
   panelOpen: boolean
   setPanelOpen: (panelOpen: boolean) => void
+  /** The comments on a phone. */
+  sheetOpen: boolean
+  setSheetOpen: (sheetOpen: boolean) => void
   /** The chosen comment. A new object each time one is chosen. */
   selection: { id: string } | null
   select: (id: string) => void
@@ -32,6 +35,8 @@ export const useViewer = create<ViewerState>()((set) => ({
   focusOn: (pose) => set({ focus: { ...pose } }),
   panelOpen: true,
   setPanelOpen: (panelOpen) => set({ panelOpen }),
+  sheetOpen: false,
+  setSheetOpen: (sheetOpen) => set({ sheetOpen }),
   selection: null,
   select: (id) => set({ selection: { id } }),
   showComment: ({ id, camera }) =>

@@ -78,6 +78,14 @@ it.each([
   expect(submit).not.toHaveBeenCalled()
 })
 
+it('allows 500 characters with space around them', async () => {
+  const text = 'a'.repeat(500)
+  const { user, post, submit } = setup(undefined, ` ${text}\n`)
+  expect(screen.getByText('500 / 500')).toBeTruthy()
+  await user.click(post)
+  expect(submit).toHaveBeenCalledExactlyOnceWith(text)
+})
+
 it('counts characters', async () => {
   const { user, box } = setup()
   await user.type(box, 'Rock')

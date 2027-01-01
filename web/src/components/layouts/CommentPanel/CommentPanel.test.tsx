@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it } from 'vitest'
 import { Toaster } from '@/hooks/useToaster'
 import { CommentStoreContext } from '@/services/comments/hooks'
 import { createLocalStore } from '@/services/comments/localStore'
@@ -17,17 +17,17 @@ const spot = {
 
 const clean = useViewer.getState()
 let store: CommentStore
+let client: QueryClient
 
 beforeEach(() => {
   localStorage.clear()
   useViewer.setState(clean, true)
   store = createLocalStore()
-  Element.prototype.scrollIntoView = vi.fn()
 })
 afterEach(cleanup)
 
 function open() {
-  const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
+  client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
   render(
     <QueryClientProvider client={client}>
       <CommentStoreContext value={store}>
@@ -163,6 +163,95 @@ it('says so when a change fails, and when the comment is already gone', async ()
   expect(screen.getByRole('status').textContent).toBe(
     'This comment was already deleted. The list is up to date.',
   )
+})
+
+const GONE = 'This comment was already deleted. The list is up to date.'
+
+it.each(['Reply', 'Edit'])('keeps what was typed when the comment goes: %s', async (action) => {
+  const { id } = await store.add({ ...spot, text: 'Loose rock' })
+  await store.add({ ...spot, text: 'Seepage' })
+  const user = open()
+  const comment = await row(1)
+  await user.click(button(action, comment))
+  const box = within(comment).getByRole<HTMLTextAreaElement>('textbox')
+  await user.clear(box)
+  await user.type(box, 'Barred down')
+
+  await store.remove(id)
+  await act(() => client.invalidateQueries())
+  expect(await within(comment).findByText(GONE)).toBeTruthy()
+  expect(comment.isConnected).toBe(true)
+  expect(box.value).toBe('Barred down')
+  expect(box.readOnly).toBe(true)
+  const post = within(comment).getByRole<HTMLButtonElement>('button', { name: /^(Post|Save)/ })
+  expect(post.disabled).toBe(true)
+  expect(screen.getByRole('heading', { name: 'Comments (1)' })).toBeTruthy()
+
+  await user.click(button('Cancel', comment))
+  expect(comment.isConnected).toBe(false)
+  expect(document.activeElement?.tagName).toBe('H2')
+})
+
+it.each(['Reply', 'Edit'])('keeps what was typed when the store says gone: %s', async (action) => {
+  const { id } = await store.add({ ...spot, text: 'Loose rock' })
+  const user = open()
+  const comment = await row(1)
+  await user.click(button(action, comment))
+  const box = within(comment).getByRole<HTMLTextAreaElement>('textbox')
+  await user.clear(box)
+  await user.type(box, 'Barred down')
+  await store.remove(id)
+  await user.click(within(comment).getByRole('button', { name: /^(Post|Save)/ }))
+  expect(await within(comment).findByText(GONE)).toBeTruthy()
+  await screen.findByRole('heading', { name: 'Comments (0)' })
+  expect(comment.isConnected).toBe(true)
+  expect(box.value).toBe('Barred down')
+  expect(box.readOnly).toBe(true)
+  await user.click(button('Cancel', comment))
+  expect(await screen.findByText('No comments yet')).toBeTruthy()
+})
+
+it('leaves the next draft alone when a slow post ends', async () => {
+  const local = store
+  let finish = () => {}
+  const held = new Promise<void>((done) => (finish = done))
+  store = { ...local, add: (input) => held.then(() => local.add(input)) }
+  const user = open()
+  act(() => useViewer.getState().startDraft(spot))
+  await user.type(screen.getByRole('textbox'), 'Slow')
+  await user.click(button('Post comment'))
+  await user.click(button('Cancel'))
+  const next = { ...spot, point: [1, 2, 3] as [number, number, number] }
+  act(() => useViewer.getState().startDraft(next))
+  const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+  await user.type(box, 'Next')
+
+  await act(async () => finish())
+  expect(await screen.findByText('Comment 1 posted')).toBeTruthy()
+  await row(1)
+  expect(useViewer.getState()).toMatchObject({ draft: next, selection: null })
+  expect(box.isConnected).toBe(true)
+  expect(box.value).toBe('Next')
+  expect(document.activeElement).toBe(box)
+})
+
+it('leaves the next reply alone when a slow reply ends', async () => {
+  const local = store
+  await local.add({ ...spot, text: 'Loose rock' })
+  let finish = () => {}
+  const held = new Promise<void>((done) => (finish = done))
+  store = { ...local, reply: (id, text) => held.then(() => local.reply(id, text)) }
+  const user = open()
+  const comment = await row(1)
+  await user.click(button('Reply', comment))
+  await user.type(within(comment).getByRole('textbox'), 'Slow')
+  await user.click(button('Post reply', comment))
+  await user.click(button('Cancel', comment))
+  await user.click(button('Reply', comment))
+  await user.type(within(comment).getByRole('textbox'), 'Next')
+  await act(async () => finish())
+  expect(await within(comment).findByText('Slow')).toBeTruthy()
+  expect(within(comment).getByRole<HTMLTextAreaElement>('textbox').value).toBe('Next')
 })
 
 it('tries again when the list does not load', async () => {

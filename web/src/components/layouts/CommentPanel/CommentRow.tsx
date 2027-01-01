@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Pin } from '@/components/ui/pin'
+import { scrollToRow } from '@/lib/scroll'
 import { when } from '@/lib/when'
 import { cn } from '@/lib/utils'
-import type { Comment } from '@/types/comment'
+import { CommentError, type Comment } from '@/types/comment'
 import { CommentForm } from './CommentForm'
+
+const GONE = new CommentError('gone').message
+
+/** The open form. A new object each time, to tell one from the next. */
+type Mode = { form: 'edit' | 'reply' }
 
 type CommentRowProps = {
   comment: Comment
@@ -13,6 +19,12 @@ type CommentRowProps = {
   selection?: object | null
   /** Takes focus when this becomes true. */
   focused?: boolean
+  /** The comment was deleted. The row is only here for what is typed in its form. */
+  gone?: boolean
+  /** Tells when a form opens and closes. Keep the function the same between renders. */
+  onWriting?: (id: string, writing: boolean) => void
+  /** The form of a deleted comment was closed, and the row goes away. */
+  onGoneClosed?: () => void
   onShow: () => void
   /** Leave any of these out to hide its button. The forms stay open if they reject. */
   onReply?: (text: string) => Promise<unknown>
@@ -27,6 +39,9 @@ export function CommentRow({
   comment,
   selection = null,
   focused = false,
+  gone = false,
+  onWriting,
+  onGoneClosed,
   onShow,
   onReply,
   onEdit,
@@ -35,28 +50,37 @@ export function CommentRow({
 }: CommentRowProps) {
   const row = useRef<HTMLElement>(null)
   const text = useRef<HTMLButtonElement>(null)
-  const [mode, setMode] = useState<'edit' | 'reply' | null>(null)
+  const [mode, setMode] = useState<Mode | null>(null)
   const [focusText, setFocusText] = useState(false)
   const resolved = comment.status === 'resolved'
 
   useEffect(() => {
-    if (selection) row.current?.scrollIntoView({ block: 'nearest' })
+    if (selection) scrollToRow(row.current!)
   }, [selection])
 
   useEffect(() => {
     if (focused) text.current?.focus()
   }, [focused])
 
+  const writing = mode !== null
+  useEffect(() => onWriting?.(comment.id, writing), [onWriting, comment.id, writing])
+
   // The form that had focus is gone, so give focus to the text.
   useEffect(() => {
-    if (focusText && !mode) text.current?.focus()
-  }, [focusText, mode])
+    if (focusText && !mode && !gone) text.current?.focus()
+  }, [focusText, mode, gone])
 
-  function open(next: 'edit' | 'reply') {
-    setMode(next)
+  function open(form: Mode['form']) {
+    setMode({ form })
     setFocusText(true)
   }
-  const close = () => setMode(null)
+  function cancel() {
+    setMode(null)
+    if (gone) onGoneClosed?.()
+  }
+  // A slow request must not close a form that was opened after it.
+  const closeThis = () => setMode((current) => (current === mode ? null : current))
+  const closedReason = gone ? GONE : undefined
 
   return (
     <article
@@ -72,15 +96,16 @@ export function CommentRow({
             <span className="ml-auto text-[13px] font-semibold text-success">Resolved</span>
           )}
         </RowHead>
-        {mode === 'edit' && onEdit ? (
+        {mode?.form === 'edit' && onEdit ? (
           <CommentForm
             label="Edit comment"
             submitLabel="Save changes"
             busyLabel="Saving…"
             failedMessage="Couldn’t save. Your text is still here. Try again."
             initialText={comment.text}
-            onSubmit={(next) => onEdit(next).then(close)}
-            onCancel={close}
+            closedReason={closedReason}
+            onSubmit={(next) => onEdit(next).then(closeThis)}
+            onCancel={cancel}
           />
         ) : (
           <button
@@ -102,14 +127,15 @@ export function CommentRow({
             {reply.text}
           </div>
         ))}
-        {mode === 'reply' && onReply && (
+        {mode?.form === 'reply' && onReply && (
           <div className="mt-2">
             <CommentForm
               label="Reply"
               placeholder="Add a reply"
               submitLabel="Post reply"
-              onSubmit={(next) => onReply(next).then(close)}
-              onCancel={close}
+              closedReason={closedReason}
+              onSubmit={(next) => onReply(next).then(closeThis)}
+              onCancel={cancel}
             />
           </div>
         )}

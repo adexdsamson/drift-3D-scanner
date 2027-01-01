@@ -16,6 +16,8 @@ type FieldsProps = {
   busyLabel?: string
   /** The box takes focus at the start and each time this changes. */
   focusKey?: unknown
+  /** Why it can't be posted any more. The text can still be read and copied. */
+  closedReason?: string
   onCancel: () => void
 }
 
@@ -27,13 +29,16 @@ type CommentFormProps = FieldsProps & {
   onSubmit: (text: string) => Promise<unknown>
 }
 
-const TOO_LONG = new CommentError('long').message
-const EMPTY = new CommentError('empty').message
-
 const RULES = {
-  required: EMPTY,
-  maxLength: { value: MAX_TEXT, message: TOO_LONG },
-  validate: (text: string) => text.trim() !== '' || EMPTY,
+  required: new CommentError('empty').message,
+  // Spaces at the ends are not kept, so they don't count.
+  validate: (text: string) => {
+    try {
+      return Boolean(checkText(text))
+    } catch (error) {
+      return (error as CommentError).message
+    }
+  },
 }
 
 export function CommentForm({
@@ -72,6 +77,7 @@ function Fields({
   submitLabel,
   busyLabel = 'Posting…',
   focusKey,
+  closedReason,
   onCancel,
   control,
 }: FieldsProps & { control: Control<Values> }) {
@@ -79,6 +85,7 @@ function Fields({
   const fields = useRef<HTMLDivElement>(null)
   const text = useWatch({ control, name: 'text' })
   const { errors, isSubmitting } = useFormState({ control })
+  const blocked = isSubmitting || closedReason !== undefined
 
   // Not the form's setFocus: it waits for a timer, and the first keys someone types are lost.
   useLayoutEffect(() => fields.current?.querySelector('textarea')?.focus(), [focusKey])
@@ -88,7 +95,7 @@ function Fields({
     if (event.key === 'Escape') onCancel()
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
-      if (!isSubmitting) event.currentTarget.closest('form')?.requestSubmit()
+      if (!blocked) event.currentTarget.closest('form')?.requestSubmit()
     }
   }
 
@@ -103,20 +110,20 @@ function Fields({
         rules={RULES}
         id={id}
         placeholder={placeholder}
-        readOnly={isSubmitting}
+        readOnly={blocked}
         aria-describedby={`${id}-error`}
       />
       <p id={`${id}-error`} role="alert" className="mt-1 text-[13px] text-destructive">
-        {errors.text?.message}
+        {closedReason ?? errors.text?.message}
       </p>
       <div className="mt-2 flex items-center justify-end gap-2">
         <span className="mr-auto text-[13px] text-muted-foreground tabular-nums">
-          {text.length} / {MAX_TEXT}
+          {text.trim().length} / {MAX_TEXT}
         </span>
         <Button variant="ghost" size="sm" type="button" onClick={onCancel}>
           Cancel
         </Button>
-        <Button size="sm" type="submit" disabled={isSubmitting}>
+        <Button size="sm" type="submit" disabled={blocked}>
           {isSubmitting ? busyLabel : submitLabel}
         </Button>
       </div>

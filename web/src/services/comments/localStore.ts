@@ -38,7 +38,10 @@ const isSaved = (value: unknown): value is Saved =>
 function read(): Saved {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '')
-    if (isSaved(saved)) return saved
+    if (isSaved(saved)) {
+      const numbers = saved.comments.map((comment) => comment.number)
+      return { ...saved, next: Math.max(saved.next, ...numbers.map((number) => number + 1)) }
+    }
   } catch {
     // Nothing saved yet, or not JSON.
   }

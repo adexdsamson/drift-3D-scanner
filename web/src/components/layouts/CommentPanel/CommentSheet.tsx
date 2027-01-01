@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import type { PointerEvent } from 'react'
 import { restsOpen } from '@/lib/sheet'
 import { useComments } from '@/services/comments/hooks'
@@ -26,11 +26,12 @@ type Drag = {
 
 /** The comments on a phone, for reading only. Tap or drag its top. */
 export function CommentSheet() {
-  const [open, setOpen] = useState(false)
   const sheet = useRef<HTMLElement>(null)
   const drag = useRef<Drag | null>(null)
   const dragged = useRef(false)
   const comments = useComments()
+  const open = useViewer((state) => state.sheetOpen)
+  const setOpen = useViewer((state) => state.setSheetOpen)
   const selection = useViewer((state) => state.selection)
   const showComment = useViewer((state) => state.showComment)
 
@@ -106,6 +107,7 @@ export function CommentSheet() {
         <span className="text-xs text-muted-foreground">Viewing only on phones</span>
       </button>
       <div
+        data-scroll
         inert={!open}
         className="flex-1 overflow-auto overscroll-contain px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       >
