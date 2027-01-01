@@ -4,7 +4,7 @@
     python3 scripts/prepare_sample.py in.ply out.ply --max-points 2000000 --max-mb 25
 
 Reads ascii and binary_little_endian PLY. Writes binary_little_endian with x, y, z
-and, when the input has them, red, green, blue. Needs numpy.
+and, when the input has them, red, green, blue as bytes. Needs numpy.
 """
 import argparse
 import os
@@ -34,6 +34,9 @@ def read_header(file):
             continue
         if words[0] == "end_header":
             break
+        needed = {"format": 2, "element": 3, "property": 3}.get(words[0], 1)
+        if len(words) < needed or (words[0] == "element" and not words[2].isdigit()):
+            raise ValueError(f"bad PLY header line: {' '.join(words)}")
         if words[0] == "format":
             fmt = words[1]
         elif words[0] == "element":
@@ -59,11 +62,11 @@ def read_points(path):
     with open(path, "rb") as file:
         fmt, count, fields = read_header(file)
         types = dict(fields)
-        has_colour = all(types.get(name) == "u1" for name in COLOURS)
+        has_colour = all(name in types for name in COLOURS)
         wanted = ["x", "y", "z", *(COLOURS if has_colour else ())]
         if fmt == "ascii":
             # The text may hold more digits than the declared type, so keep doubles.
-            dtype = [(name, "u1" if name in COLOURS else "<f8") for name in wanted]
+            dtype = [(name, "u1" if name in COLOURS and types[name] == "u1" else "<f8") for name in wanted]
             columns = [list(types).index(name) for name in wanted]
             try:
                 points = np.loadtxt(file, dtype=dtype, usecols=columns, max_rows=count, ndmin=1)
@@ -87,6 +90,19 @@ def make_header(count, dtype):
     return ("\n".join([*lines, "end_header"]) + "\n").encode("ascii")
 
 
+def to_bytes(colours):
+    """Turn an (n, 3) array of colours of any type into 0 to 255.
+
+    The type does not say the scale: some files have 8-bit values in a 16-bit field.
+    """
+    if colours.dtype == np.uint8:
+        return colours
+    colours = np.nan_to_num(colours.astype("<f8"), posinf=0, neginf=0)
+    largest = colours.max()
+    full = 65535 if largest > 255 else 255 if largest > 1 else 1
+    return np.rint(np.clip(colours / full, 0, 1) * 255).astype("u1")
+
+
 def thin(points, max_points, max_mb):
     """Keep evenly spaced usable points, in file order, so that both limits are met."""
     # Scanners write NaN for "no return".
@@ -95,15 +111,20 @@ def thin(points, max_points, max_mb):
     if not total:
         raise ValueError("no usable points")
     # Drops the gaps that unused properties leave in the record.
-    dtype = np.dtype([(name, points.dtype[name]) for name in points.dtype.names])
+    names = points.dtype.names
+    dtype = np.dtype([(name, "u1" if name in COLOURS else points.dtype[name]) for name in names])
     room = int(max_mb * 1_000_000) - len(make_header(total, dtype))
     keep = min(total, max_points, room // dtype.itemsize)
     if keep < 1:
         raise ValueError("the limits leave no points")
     picked = points[usable[np.arange(keep) * total // keep]]
     out = np.empty(keep, dtype=dtype)
-    for name in dtype.names:
+    for name in "xyz":
         out[name] = picked[name]
+    if "red" in names:
+        colours = to_bytes(np.column_stack([picked[name] for name in COLOURS]))
+        for i, name in enumerate(COLOURS):
+            out[name] = colours[:, i]
     return out
 
 

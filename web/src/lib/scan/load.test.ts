@@ -62,6 +62,24 @@ it('reads ascii with Windows line endings and ignores the faces', async () => {
   expect(fileX(scan, 1)).toBeCloseTo(600010.004, 4)
 })
 
+it.each([
+  ['16-bit', 'ushort', [0, 32896, 65535]],
+  ['8-bit values in a 16-bit field', 'ushort', [0, 128, 255]],
+  ['0 to 1', 'float', [0, 0.5, 1]],
+])('turns %s colour into bytes', async (_, type, [low, half, high]) => {
+  const rgb = ['red', 'green', 'blue'].map((name) => `${type} ${name}`)
+  serve(header('ascii', 2, [...XYZ, ...rgb]), `1 2 3 ${low} ${half} ${high}\n4 5 6 0 0 0\n`)
+  expect([...(await loadScan('/scan.ply')).colors!]).toEqual([0, 128, 255, 0, 0, 0])
+
+  const size = type === 'ushort' ? 2 : 4
+  const body = new DataView(new ArrayBuffer(24 + 3 * size))
+  ;[low, half, high].forEach((v, c) =>
+    size === 2 ? body.setUint16(24 + c * 2, v, true) : body.setFloat32(24 + c * 4, v, true),
+  )
+  serve(header('binary_little_endian', 1, [...XYZ, ...rgb]), body)
+  expect([...(await loadScan('/scan.ply')).colors!]).toEqual([0, 128, 255])
+})
+
 it('drops points with bad coordinates, and their colours', async () => {
   const rows = ['nan 2 3 9 9 9', '1 2 3 10 11 12', '4 oops 6 9 9 9', '7 8 inf 9 9 9', '5 6 7 20 21 22']
   serve(header('ascii', 5, [...XYZ, ...RGB]), rows.join('\n'))
