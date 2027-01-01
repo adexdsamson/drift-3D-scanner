@@ -1,5 +1,9 @@
 import { create } from 'zustand'
+import type { Comment, NewComment } from '@/types/comment'
 import type { CameraPose } from '@/types/scan'
+
+/** Where a comment that is being written will go. */
+export type Draft = Pick<NewComment, 'point' | 'camera'>
 
 type ViewerState = {
   /** In CSS pixels. */
@@ -8,6 +12,16 @@ type ViewerState = {
   /** The pose the camera was last sent to, in file coordinates. */
   focus: CameraPose | null
   focusOn: (pose: CameraPose) => void
+  panelOpen: boolean
+  setPanelOpen: (panelOpen: boolean) => void
+  /** The chosen comment. A new object each time one is chosen. */
+  selection: { id: string } | null
+  select: (id: string) => void
+  /** Choose a comment and fly to where it was written. */
+  showComment: (comment: Comment) => void
+  draft: Draft | null
+  startDraft: (draft: Draft) => void
+  endDraft: () => void
 }
 
 export const useViewer = create<ViewerState>()((set) => ({
@@ -16,4 +30,13 @@ export const useViewer = create<ViewerState>()((set) => ({
   focus: null,
   // A new object each time, so that asking for the same pose again flies again.
   focusOn: (pose) => set({ focus: { ...pose } }),
+  panelOpen: true,
+  setPanelOpen: (panelOpen) => set({ panelOpen }),
+  selection: null,
+  select: (id) => set({ selection: { id } }),
+  showComment: ({ id, camera }) =>
+    set({ selection: { id }, focus: { ...camera }, panelOpen: true }),
+  draft: null,
+  startDraft: (draft) => set({ draft, selection: null, panelOpen: true }),
+  endDraft: () => set({ draft: null }),
 }))
