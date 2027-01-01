@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { loadScan } from '@/lib/scan/load'
 import { openLocalScan, ScanError } from '@/lib/scan/localFile'
@@ -21,6 +21,8 @@ export function useLocalFile() {
   const current = useRef<AbortController>(null)
   const [reading, setReading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => () => current.current?.abort(), [])
 
   function cancel() {
     current.current?.abort()

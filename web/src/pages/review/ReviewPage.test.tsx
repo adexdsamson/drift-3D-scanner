@@ -143,6 +143,27 @@ it('can stop reading a file', async () => {
   expect(button('Open file')).toBeTruthy()
 })
 
+it('can still stop reading when the window gets as narrow as a phone', async () => {
+  const { user, choose } = await start()
+  read.mockReturnValue(new Promise(() => {}))
+  await choose()
+  phone = true
+  act(() => useViewer.getState().setPointSize(3)) // draws the page again
+  expect(screen.queryByText('Point size')).toBeNull()
+  expect(screen.getByText('Reading east drift.laz.')).toBeTruthy()
+  await user.click(button('Cancel'))
+  expect(read.mock.calls[0][1]?.aborted).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Open file' })).toBeNull()
+})
+
+it('stops reading when the page is left', async () => {
+  const { choose, unmount } = await start()
+  read.mockReturnValue(new Promise(() => {}))
+  await choose()
+  unmount()
+  expect(read.mock.calls[0][1]?.aborted).toBe(true)
+})
+
 it('has no comments over a local file on a phone, and a way back', async () => {
   phone = true
   const { user } = await start()

@@ -65,6 +65,30 @@ it.each([
     UNREADABLE,
   ],
   [
+    'a LAZ file with empty points, which would never end',
+    () =>
+      changed('laz-1.4.laz', (header) => {
+        header.setUint16(105, 0, true)
+        header.setBigUint64(247, 10n ** 12n, true)
+      }),
+    UNREADABLE,
+  ],
+  [
+    'a LAZ file with points a byte too short for their format',
+    () => changed('laz-1.4.laz', (header) => header.setUint16(105, 35, true)),
+    UNREADABLE,
+  ],
+  [
+    'a LAZ file with enormous points',
+    () => changed('laz-1.4.laz', (header) => header.setUint16(105, 65535, true)),
+    UNREADABLE,
+  ],
+  [
+    'a point format that does not exist',
+    () => changed('las-1.2.las', (header) => header.setUint8(104, 11)),
+    UNREADABLE,
+  ],
+  [
     'points too short for their format',
     () => changed('las-1.2.las', (header) => header.setUint16(105, 0, true)),
     UNREADABLE,

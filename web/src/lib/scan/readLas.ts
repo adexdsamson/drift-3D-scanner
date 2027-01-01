@@ -7,6 +7,10 @@ const MAX_POINTS = 2_000_000
 /** The size of the oldest LAS header. Version 1.4 has 375 bytes. */
 const MIN_HEADER = 227
 const HEADER_1_4 = 375
+/** The bytes in one point, for formats 0 to 10. A file can add its own after them. */
+const POINT_BYTES = [20, 28, 26, 34, 57, 63, 30, 36, 38, 59, 67]
+/** The loader makes room for 100,000 points at a time. */
+const MAX_EXTRA_BYTES = 1024
 /** Further out than any map grid, and where the view can't work. */
 const MAX_COORDINATE = 1e9
 
@@ -24,8 +28,13 @@ async function readHeader(file: Blob) {
 
   const total = minor === 4 ? Number(header.getBigUint64(247, true)) : header.getUint32(107, true)
   if (!total) throw new ScanError('This file has no points. Choose another.')
-  const isCompressed = header.getUint8(104) > 63
-  const end = header.getUint32(96, true) + total * header.getUint16(105, true)
+  const format = header.getUint8(104)
+  const isCompressed = format > 63
+  const pointBytes = header.getUint16(105, true)
+  const extra = pointBytes - POINT_BYTES[format & 63] // NaN for an unknown format
+  // With empty points the decoder never gets to the end of a LAZ file.
+  if (!(extra >= 0 && extra <= MAX_EXTRA_BYTES)) throw new ScanError(UNREADABLE)
+  const end = header.getUint32(96, true) + total * pointBytes
   if (!isCompressed && end > file.size) throw new ScanError(UNREADABLE)
   return total
 }
