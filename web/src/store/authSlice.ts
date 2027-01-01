@@ -41,8 +41,10 @@ type AuthState = {
   holdOffer: (offer: GuestAnswer) => void
   refuseOffer: () => void
   renewed: (answer: TokenAnswer, viewAs: Role | undefined) => void
-  /** Forgets the room and its key. Comments are in this browser again. */
-  leave: (notice: string | null) => void
+  /** Forgets the room, its key and every invite. Comments are in this browser again. */
+  leave: () => void
+  /** The room has closed. An invite to another one can still be used. */
+  closed: (notice: string) => void
   keepInvite: (role: Role, code: string) => void
   setNotice: (notice: string | null) => void
 }
@@ -97,6 +99,20 @@ const sessionOf = ({ token, role }: TokenAnswer): RoomSession => {
   return { token, role, guestId, roomId }
 }
 
+/** Another tab can be in another room by now. Leaves that one alone. */
+function forgetGuest(guestKey: string | null) {
+  if (readGuest().guestKey === guestKey) save(local, STORAGE_KEY, null)
+}
+
+const NO_ROOM = {
+  guestKey: null,
+  invites: {},
+  session: null,
+  fullRole: null,
+  savedRole: null,
+  viewAs: undefined,
+}
+
 /** What was saved by an earlier visit. */
 function saved() {
   if (!apiUrl()) return { guestKey: null, invites: {}, savedRole: null, invite: null }
@@ -149,18 +165,14 @@ export const useAuth = create<AuthState>()((set, get) => ({
       saveGuest({ guestKey, invites, role: answer.role })
     set({ session, viewAs, fullRole: answer.role, savedRole: answer.role })
   },
-  leave: (notice) => {
-    // Another tab can be in another room by now. Leave that one alone.
-    if (readGuest().guestKey === get().guestKey) save(local, STORAGE_KEY, null)
-    set({
-      guestKey: null,
-      invites: {},
-      session: null,
-      fullRole: null,
-      savedRole: null,
-      viewAs: undefined,
-      notice,
-    })
+  leave: () => {
+    forgetGuest(get().guestKey)
+    save(tab, INVITE_KEY, null)
+    set({ ...NO_ROOM, invite: null, offer: null, notice: null })
+  },
+  closed: (notice) => {
+    forgetGuest(get().guestKey)
+    set({ ...NO_ROOM, notice })
   },
   keepInvite: (role, code) => {
     const { guestKey, savedRole } = get()

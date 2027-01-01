@@ -26,7 +26,7 @@ export function RoomControls() {
   function leaveNow() {
     setLeaving(false)
     setInviting(false)
-    leave(null)
+    leave()
     toast('You left the room')
     bar.current?.focus() // the button that was pressed goes away
   }
