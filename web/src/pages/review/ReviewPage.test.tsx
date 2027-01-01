@@ -181,3 +181,13 @@ it('does not fly to an old comment when the page opens again', async () => {
   unmount()
   expect(useViewer.getState().focus).toBeNull()
 })
+
+it('keeps every pin during a search, and a pin ends the search to show its comment', async () => {
+  const { user } = await start()
+  await user.type(screen.getByRole('searchbox', { name: 'Search comments' }), 'gas')
+  expect(screen.getByText('No matches')).toBeTruthy()
+  expect(pins()).toHaveLength(1)
+  await user.click(pins()[0])
+  expect(useViewer.getState()).toMatchObject({ query: '', panelOpen: true })
+  expect(screen.getByRole('article', { name: 'Comment 1 by You' }).dataset.selected).toBe('true')
+})

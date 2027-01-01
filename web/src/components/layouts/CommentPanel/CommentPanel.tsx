@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { SegmentedTabs } from '@/components/ui/segmented-control'
 import { useToaster } from '@/hooks/useToaster'
 import { apiUrl } from '@/lib/axiosInstance'
+import { usePolling } from '@/services/polling'
 import { useAccess } from '@/services/comments/access'
 import {
   useAddComment,
@@ -21,9 +22,18 @@ import { CommentForm } from './CommentForm'
 import { CommentList } from './CommentList'
 import { CommentRow } from './CommentRow'
 import { DeleteDialog } from './DeleteDialog'
+import { useSearch } from './useSearch'
 
 /** How much of the scan the open panel covers, with its margin, in pixels. */
 export const PANEL_INSET = 372
+
+const NONE: Comment[] = []
+
+const SEARCHED_BY = {
+  meaning: 'Closest in meaning first.',
+  'words for now': 'Matching words. Getting ready to search by meaning…',
+  words: 'Matching words only. Search by meaning isn’t available now.',
+}
 
 const REFUSED = new CommentError('refused').message
 
@@ -53,7 +63,12 @@ export function CommentPanel({
   const opening = useAuth((state) => isShared(state) && !state.session)
   const access = useAccess()
   const tab: PanelTab = shared ? panelTab : 'comments'
-  const count = useComments().data?.length ?? 0
+  const comments = useComments().data ?? NONE
+  const count = comments.length
+  const query = useViewer((state) => state.query)
+  const setQuery = useViewer((state) => state.setQuery)
+  const search = useSearch(comments)
+  const { room } = usePolling()
   const add = useAddComment()
   const update = useUpdateComment()
   const remove = useRemoveComment()
@@ -62,6 +77,8 @@ export function CommentPanel({
   const [posted, setPosted] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<Comment | null>(null)
   const [writing, setWriting] = useState<string[]>([])
+  const searchBox = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const showButton = useRef<HTMLButtonElement>(null)
   const hideButton = useRef<HTMLButtonElement>(null)
@@ -78,6 +95,7 @@ export function CommentPanel({
     // After a slow post, leave alone whatever the person is doing by now.
     if (useViewer.getState().draft === draft) {
       endDraft()
+      setQuery('') // or the new comment can be out of the results
       select(comment.id)
       setPosted(comment.id)
     }
@@ -121,6 +139,9 @@ export function CommentPanel({
     setPanelOpen(open)
     pressed.current = true
   }
+
+  // A search is about the comments of one room.
+  useEffect(() => () => setQuery(''), [room, setQuery])
 
   // The button that was pressed is hidden now, so give focus to the other one.
   useEffect(() => {
@@ -181,8 +202,26 @@ export function CommentPanel({
               Hide
             </Button>
           </div>
+          <div hidden={tab !== 'comments'} className="grid gap-1 px-3 pb-2">
+            <input
+              ref={searchBox}
+              type="search"
+              aria-label="Search comments"
+              placeholder="Search comments"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                list.current!.scrollTop = 0 // where the best ones are
+              }}
+              className="h-9 w-full rounded-sm border border-input bg-card px-2.5 text-[15px] outline-none placeholder:text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:text-base"
+            />
+            <p aria-live="polite" className="text-[13px] text-muted-foreground empty:hidden">
+              {search && count > 0 && SEARCHED_BY[search.by]}
+            </p>
+          </div>
           {/* Both hidden, not removed, when the history shows: people can be writing in them. */}
           <Tabs.Content
+            ref={list}
             forceMount
             value="comments"
             tabIndex={-1}
@@ -197,14 +236,20 @@ export function CommentPanel({
                   : 'Comments from the team will show here.'
               }
               keep={writing}
+              search={search}
+              onClearSearch={() => {
+                setQuery('')
+                searchBox.current?.focus()
+              }}
             >
-              {(comment, gone) => (
+              {(comment, gone, hidden) => (
                 <CommentRow
                   key={comment.id}
                   comment={comment}
                   selection={selection?.id === comment.id ? selection : null}
                   focused={posted === comment.id}
                   gone={gone}
+                  hidden={hidden}
                   onWriting={onWriting}
                   onGoneClosed={() => heading.current?.focus()}
                   onShow={() => showComment(comment)}

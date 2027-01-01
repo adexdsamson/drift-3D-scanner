@@ -26,6 +26,7 @@ function Review({ sample }: { sample: Scan }) {
   const phone = useIsPhone()
   const comments = useComments().data ?? []
   const { pointSize, focus, panelOpen, selection, showComment, draft, startDraft } = useViewer()
+  const setQuery = useViewer((state) => state.setQuery)
   const setSheetOpen = useViewer((state) => state.setSheetOpen)
   const draftPoint = phone ? undefined : draft?.point
   const local = useViewer((state) => state.local)
@@ -57,6 +58,7 @@ function Review({ sample }: { sample: Scan }) {
             selectedId={selection?.id}
             draft={draftPoint}
             onSelect={(comment) => {
+              setQuery('') // or its row can be out of the results
               showComment(comment)
               if (phone) setSheetOpen(true) // or its words stay out of sight
             }}

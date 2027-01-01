@@ -87,6 +87,32 @@ the limit of 60 requests a minute, so wait a minute first.
 The workflow in `.github/workflows/api.yml` runs `dotnet test` and this test on every push and
 pull request, with its own PostgreSQL, the built web app and the API in production mode.
 
+## Search the comments
+
+"Search comments" puts the comments that are closest in meaning to your words first, whether or not
+they use the same words. It shows all of them, and the pins on the scan do not change.
+
+- The search runs in your browser. The comments and the search text are not sent anywhere.
+- The first search downloads a small model (`Xenova/all-MiniLM-L6-v2`, about 23 MB) from
+  huggingface.co, and the program that runs it (about 15 MB, or 4 MB if the host compresses it) from
+  this site. Without a search, neither is downloaded. The browser normally keeps both.
+- Until the model is ready, and when it can't be loaded, search shows only the comments that have all
+  of your words in their text or replies.
+
+The model's version is fixed in `web/src/lib/search/embed.worker.ts`. The automatic tests use a
+stand-in for the model, so check the real one by hand after a change to it:
+
+1. Open the app on a computer with internet access. Post these comments in this order: "Loose rock in
+   the roof", "Rubble on the floor", "Seepage on the east wall".
+2. Search for "water leaking" and wait for "Closest in meaning first."
+3. "Seepage on the east wall" must be first.
+
+If the app says that search by meaning isn't available, look at the requests to huggingface.co in the
+browser's network tools.
+
+In `web/package.json`, `overrides` replaces `onnxruntime-node` with a small package. Only Node needs
+the real one, and on Linux its install script downloads large graphics card files.
+
 ## Open your own scan
 
 "Open file" reads LAS and LAZ files up to version 1.4 and 500 MB. The file stays on your

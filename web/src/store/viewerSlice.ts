@@ -30,6 +30,9 @@ type ViewerState = {
   select: (id: string) => void
   /** Choose a comment and fly to where it was written. */
   showComment: (comment: Comment) => void
+  /** What people search the comments for. */
+  query: string
+  setQuery: (query: string) => void
   draft: Draft | null
   startDraft: (draft: Draft) => void
   endDraft: () => void
@@ -59,6 +62,8 @@ export const useViewer = create<ViewerState>()((set) => ({
   select: (id) => set({ selection: { id } }),
   showComment: ({ id, camera }) =>
     set({ selection: { id }, focus: { ...camera }, panelOpen: true, panelTab: 'comments' }),
+  query: '',
+  setQuery: (query) => set({ query }),
   draft: null,
   startDraft: (draft) => set({ draft, selection: null, panelOpen: true, panelTab: 'comments' }),
   endDraft: () => set({ draft: null }),
