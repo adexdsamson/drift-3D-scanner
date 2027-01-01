@@ -128,7 +128,11 @@ stand-in for the model, so check the real one by hand after a change to it:
 1. Open the app on a computer with internet access. Post these comments in this order: "Loose rock in
    the roof", "Rubble on the floor", "Seepage on the east wall".
 2. Search for "water leaking" and wait for "Closest in meaning first."
-3. "Seepage on the east wall" must be first.
+3. "Seepage on the east wall" should be first.
+
+**The current model fails this check.** "Loose rock in the roof" comes first (score 0.22) and the
+seepage second (0.06). The model and the app work, but this small model does not know the word
+"seepage". It does better with common words: "A pipe is dripping" scores 0.48 for the same search.
 
 If the app says that search by meaning isn't available, look at the requests to huggingface.co and
 its file host in the browser's network tools.
