@@ -1,5 +1,7 @@
 import { createContext, useContext } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { usePolling } from '@/services/polling'
+import { noticeIfAsleep } from '@/services/server'
 import type { CommentPatch, CommentStore, NewComment } from '@/types/comment'
 import { createLocalStore } from './localStore'
 
@@ -13,7 +15,14 @@ const networkMode = 'always'
 
 export function useComments() {
   const store = useContext(CommentStoreContext)
-  return useQuery({ queryKey: KEY, queryFn: () => store.list(), networkMode })
+  const client = useQueryClient()
+  const { room, options } = usePolling()
+  return useQuery({
+    queryKey: [...KEY, room],
+    queryFn: () => store.list().catch((error) => noticeIfAsleep(client, error)),
+    networkMode,
+    ...options,
+  })
 }
 
 /** Gets the list again after success and after failure, when the list may be out of date. */
@@ -22,7 +31,10 @@ function useChange<Input, Output>(change: (store: CommentStore, input: Input) =>
   const client = useQueryClient()
   return useMutation({
     mutationFn: (input: Input) => change(store, input),
-    onSettled: () => client.invalidateQueries({ queryKey: KEY }),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ['history'] })
+      return client.invalidateQueries({ queryKey: KEY })
+    },
     networkMode,
   })
 }

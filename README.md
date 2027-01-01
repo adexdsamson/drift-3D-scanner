@@ -1,8 +1,11 @@
 # Drift
 
-A 3D mine scan viewer for pinning comments to the rock and resolving them, meant for a team.
-Sharing is not built yet: comments are saved only in your own browser (localStorage), and
-nobody else sees them.
+A 3D mine scan viewer where a team pins comments to the rock and resolves them.
+"Start a room" makes a shared room, and its lead invites others with a link as viewer or reviewer.
+Without a room, comments are saved only in your own browser (localStorage), and nobody else sees
+them. They stay there when you start a room, and "Leave room" shows them again.
+A browser keeps one room at a time. Only the browser that started a room can open it as lead, so a
+lead who leaves, or who goes to another room, can't come back as lead. The app asks first.
 This is a personal project. AI tools were used to build it.
 
 ## Scan credit
@@ -26,6 +29,64 @@ npm run dev
 Checks: `npm test`, `npm run lint` and `npm run build`. The workflow in
 `.github/workflows/web.yml` runs them, and the script tests, on every push and pull request.
 
+`npm ci` also downloads the Cypress program, which only the browser test below needs. To skip it,
+set the environment variable `CYPRESS_INSTALL_BINARY=0`.
+
+## Run the API
+
+The shared rooms need the API. It needs the .NET 10 SDK and a PostgreSQL 16 server.
+
+```sh
+dotnet run --project api      # http://localhost:5080/health
+dotnet test                   # from the root folder
+```
+
+Both use the server on `localhost` as the user `postgres` without a password. To use another
+one, set the environment variable `ConnectionStrings__Drift`, for example
+`Host=localhost;Database=drift;Username=me;Password=...`. The tests make their own databases
+on that server, named `drift_test_...`, and drop them at the end.
+
+To use it in the web app, give its address when you start or build the web app:
+
+```sh
+cd web
+VITE_API_URL=http://localhost:5080 npm run dev   # open http://localhost:5173
+```
+
+Without `VITE_API_URL` there are no rooms, and the rest works as before. It is part of the built
+files, so it is public: never put a secret in it. The API accepts only the page address in its
+`SiteUrl` setting, which is `http://localhost:5173` here, so `127.0.0.1` or another port does not
+work.
+
+Every new room starts with three comments from `api/Rooms/SampleComments.cs`. Their positions are
+on `web/public/sample.ply`, so choose new ones when that file changes. A test checks this.
+
+The API creates and updates its tables when it starts. After a change to `api/Data/`, add a
+migration:
+
+```sh
+dotnet tool restore
+dotnet ef migrations add NameOfTheChange --project api
+```
+
+Rooms close after 7 days without activity. The API deletes them when it starts and once a day.
+
+## Test it in a browser
+
+`web/cypress/e2e/shared-review.cy.ts` plays a lead, a reviewer and a viewer in one room. It needs
+Chrome and PostgreSQL. Start the API and the web app as above, with `VITE_API_URL`, then:
+
+```sh
+cd web
+npm run e2e
+```
+
+It makes one new room in the API's database each time. If you run it again at once, it can reach
+the limit of 60 requests a minute, so wait a minute first.
+
+The workflow in `.github/workflows/api.yml` runs `dotnet test` and this test on every push and
+pull request, with its own PostgreSQL, the built web app and the API in production mode.
+
 ## Open your own scan
 
 "Open file" reads LAS and LAZ files up to version 1.4 and 500 MB. The file stays on your
@@ -44,19 +105,56 @@ python3 -m pytest scripts
 
 ## Deploy
 
-A push to `main` that passes the checks asks the static host to deploy that commit. Until the
-secret below exists, nothing is deployed and the workflow still passes.
+A push to `main` that passes the checks asks the hosts to deploy that commit: `web.yml` for the web
+app and `api.yml` for the API. They run side by side, so neither waits for the checks of the other.
+Until the secrets below exist, nothing is deployed and the workflows still pass.
 
 1. Create the static site on the host, from this repository and the `main` branch:
    - root folder `web`
    - build command `npm ci && npm run build`
    - publish folder `dist` (that is `web/dist`)
    - environment variable `NODE_VERSION` set to `22.22.2`
+   - environment variable `CYPRESS_INSTALL_BINARY` set to `0`, as the site does not need Cypress
+   - environment variable `VITE_API_URL` set to the address of the API (see below), without a
+     path. Without it the site has no shared rooms. After a change, build the site again.
    - automatic deploys off, so that only checked commits go out
 2. Copy the site's deploy hook URL.
 3. Save it as a repository secret named `DEPLOY_HOOK_URL`. Never commit it.
 
-The workflow adds `&ref=<commit>` to the URL, so the host must give a hook URL that already
+Each workflow adds `&ref=<commit>` to its URL, so the host must give a hook URL that already
 has a query string and accepts `ref`.
 A green deploy step only means that the host accepted the request. Check on the host that the
 build finished.
+
+### API
+
+`render.yaml` describes the API for Render's free plan. Create it there as a Blueprint. Render
+asks for two values, which are never saved in this repository:
+
+- `ConnectionStrings__Drift`: the PostgreSQL connection string in the .NET form
+  (`Host=...;Database=...;Username=...;Password=...;SSL Mode=VerifyFull`), not the
+  `postgresql://` form.
+- `SiteUrl`: the address of the web app. The API refuses requests from pages on any other site.
+
+Render makes the third one, `TokenKey`, itself. It signs the session tokens and has 32 characters
+or more. If it leaks, change it: old tokens stop working and the web app asks for new ones. On your
+own machine the API makes a new key at each start.
+
+The API allows 60 requests a minute from one address. It reads that address from the end of the
+`X-Forwarded-For` header, and `ProxyHops` in `render.yaml` says how many proxies add to it. Render
+does not document the number, so check it after the first deploy:
+
+```sh
+for i in $(seq 61); do
+  curl -s -o /dev/null -w '%{http_code}\n' -H "X-Forwarded-For: 198.51.100.$i" https://YOUR-API/health
+done
+```
+
+- The last answer must be 429. If all are 200, clients can invent an address: lower `ProxyHops`.
+- Right after that, open `/health` on a phone without Wi-Fi. It must work. If it gives 429, people
+  share one limit: raise `ProxyHops` by one and do both checks again.
+
+Render's automatic deploys are off, so that only checked commits go out. To let `api.yml` start
+them, copy the deploy hook URL of `drift-api` from its settings on Render, and save it as a
+repository secret named `API_DEPLOY_HOOK_URL`. Never commit it. Without it, start each deploy on
+Render by hand.

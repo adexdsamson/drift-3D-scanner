@@ -2,22 +2,28 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { useComments } from '@/services/comments/hooks'
+import { usePolling } from '@/services/polling'
 import type { Comment } from '@/types/comment'
 
 const NONE: Comment[] = []
 
-/** The comments, and after they are deleted also those in `keep`, as they last were. */
-function useRows(comments: Comment[], keep: string[]) {
-  const [seen, setSeen] = useState(comments)
-  const [deleted, setDeleted] = useState(NONE)
-  if (comments !== seen) {
-    const isGone = ({ id }: Comment) => !comments.some((comment) => comment.id === id)
-    setSeen(comments)
-    setDeleted([...deleted, ...seen].filter((old) => keep.includes(old.id) && isGone(old)))
+/** Why a comment is not in the list any more: it was deleted, or this is another room's list. */
+export type Gone = 'deleted' | 'moved'
+
+/** The comments, and after they go also those in `keep`, as they last were. */
+function useRows(comments: Comment[], room: string, keep: string[]) {
+  const [seen, setSeen] = useState({ comments, room })
+  const [gone, setGone] = useState<{ comment: Comment; why: Gone }[]>([])
+  const isListed = ({ id }: Comment) => comments.some((comment) => comment.id === id)
+  if (comments !== seen.comments || room !== seen.room) {
+    const why: Gone = room === seen.room ? 'deleted' : 'moved'
+    const lost = seen.comments.filter((old) => keep.includes(old.id) && !isListed(old))
+    setSeen({ comments, room })
+    setGone([...gone, ...lost.map((comment) => ({ comment, why }))])
   }
-  const kept = deleted.filter(({ id }) => keep.includes(id))
-  const rows = [...comments, ...kept].sort((a, b) => a.number - b.number)
-  return { rows, kept }
+  const kept = gone.filter(({ comment }) => keep.includes(comment.id) && !isListed(comment))
+  const here = comments.map((comment) => ({ comment, why: undefined }))
+  return [...here, ...kept].sort((a, b) => a.comment.number - b.comment.number)
 }
 
 /** The comments, or why there are none to show. */
@@ -27,15 +33,16 @@ export function CommentList({
   children,
 }: {
   emptyHint: string
-  /** Comments to keep a row for if they are deleted. */
+  /** Comments to keep a row for if they go. */
   keep?: string[]
-  children: (comment: Comment, gone: boolean) => ReactNode
+  children: (comment: Comment, gone: Gone | undefined) => ReactNode
 }) {
   const comments = useComments()
 
-  const { rows, kept } = useRows(comments.data ?? NONE, keep)
+  const { room } = usePolling()
+  const rows = useRows(comments.data ?? NONE, room, keep)
 
-  if (rows.length) return rows.map((comment) => children(comment, kept.includes(comment)))
+  if (rows.length) return rows.map(({ comment, why }) => children(comment, why))
   if (comments.isPending) return null
   return (
     <div className="grid justify-items-center gap-2 px-4 py-8 text-center">

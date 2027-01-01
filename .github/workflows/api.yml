@@ -1,0 +1,126 @@
+name: api
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push replaces an older run, except on main, where a deploy request may be in flight.
+concurrency:
+  group: api-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # No password: only this job can reach it, and it is gone when the job ends.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test
+        run: dotnet test
+
+  # The built web app and the API, set up as on the host, in a real browser.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '^22.22.2'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install web packages and Cypress
+        run: npm ci
+        working-directory: web
+      - name: Build the web app
+        run: npm run build
+        working-directory: web
+        env:
+          VITE_API_URL: http://localhost:5080
+      - name: Build the API
+        run: dotnet publish api -c Release -o "$RUNNER_TEMP/api"
+      - name: Start the API
+        # The key is new for each run and signs only this run's tokens.
+        run: |
+          cd "$RUNNER_TEMP/api"
+          TokenKey="$(openssl rand -hex 32)" nohup dotnet Drift.Api.dll > "$RUNNER_TEMP/api.log" 2>&1 &
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused http://localhost:5080/health
+        env:
+          ASPNETCORE_URLS: http://localhost:5080
+          ConnectionStrings__Drift: Host=localhost;Database=drift_e2e;Username=postgres
+          SiteUrl: http://localhost:5173
+      - name: Start the web app
+        run: |
+          nohup npm run preview -- --port 5173 --strictPort > "$RUNNER_TEMP/web.log" 2>&1 &
+          curl --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused http://localhost:5173/
+        working-directory: web
+      - name: Test in the browser
+        run: npm run e2e
+        working-directory: web
+      - name: Show the server logs
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP"/*.log
+      - name: Keep the screenshots
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: cypress-screenshots
+          path: web/cypress/screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Render builds api/Dockerfile itself (render.yaml). This job only tells it to, after the checks
+  # pass. Without the secret, every step is skipped.
+  deploy:
+    needs: [test, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {}
+    env:
+      # A job-level `if` cannot read secrets, so the steps test this instead.
+      API_DEPLOY_HOOK_URL: ${{ secrets.API_DEPLOY_HOOK_URL }}
+    steps:
+      - name: Ask the host to deploy this commit
+        if: env.API_DEPLOY_HOOK_URL != ''
+        run: curl --max-time 30 --fail --silent --show-error --output /dev/null --request POST "${API_DEPLOY_HOOK_URL}&ref=${GITHUB_SHA}"
+      - name: No deploy hook set
+        if: env.API_DEPLOY_HOOK_URL == ''
+        run: echo "API_DEPLOY_HOOK_URL is not set, so nothing was deployed."

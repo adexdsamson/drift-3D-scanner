@@ -7,3 +7,8 @@ __pycache__/
 .env
 .env.*
 .DS_Store
+bin/
+obj/
+web/cypress/screenshots/
+web/cypress/videos/
+web/cypress/downloads/

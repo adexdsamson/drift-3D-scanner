@@ -7,8 +7,13 @@ import { when } from '@/lib/when'
 import { cn } from '@/lib/utils'
 import { CommentError, type Comment } from '@/types/comment'
 import { CommentForm } from './CommentForm'
+import type { Gone } from './CommentList'
 
-const GONE = new CommentError('gone').message
+const WHY_GONE: Record<Gone, string> = {
+  deleted: new CommentError('gone').message,
+  moved: 'You are no longer in this comment’s room. Your text is still here.',
+}
+const REFUSED = new CommentError('refused').message
 
 /** The open form. A new object each time, to tell one from the next. */
 type Mode = { form: 'edit' | 'reply' }
@@ -19,14 +24,17 @@ type CommentRowProps = {
   selection?: object | null
   /** Takes focus when this becomes true. */
   focused?: boolean
-  /** The comment was deleted. The row is only here for what is typed in its form. */
-  gone?: boolean
+  /** The comment is not in the list. The row is only here for what is typed in its form. */
+  gone?: Gone
   /** Tells when a form opens and closes. Keep the function the same between renders. */
   onWriting?: (id: string, writing: boolean) => void
-  /** The form of a deleted comment was closed, and the row goes away. */
+  /** The form of a comment that is gone was closed, and the row goes away. */
   onGoneClosed?: () => void
   onShow: () => void
-  /** Leave any of these out to hide its button. The forms stay open if they reject. */
+  /**
+   * Leave any of these out to hide its button. The forms stay open if they reject, and if one is
+   * left out while its form is open.
+   */
   onReply?: (text: string) => Promise<unknown>
   onEdit?: (text: string) => Promise<unknown>
   onToggle?: () => Promise<unknown>
@@ -39,7 +47,7 @@ export function CommentRow({
   comment,
   selection = null,
   focused = false,
-  gone = false,
+  gone,
   onWriting,
   onGoneClosed,
   onShow,
@@ -80,7 +88,9 @@ export function CommentRow({
   }
   // A slow request must not close a form that was opened after it.
   const closeThis = () => setMode((current) => (current === mode ? null : current))
-  const closedReason = gone ? GONE : undefined
+  // A form stays when the role changes, or what was typed in it would be lost.
+  const mayWrite = mode?.form === 'edit' ? onEdit : onReply
+  const closedReason = gone ? WHY_GONE[gone] : mayWrite ? undefined : REFUSED
 
   return (
     <article
@@ -96,7 +106,7 @@ export function CommentRow({
             <span className="ml-auto text-[13px] font-semibold text-success">Resolved</span>
           )}
         </RowHead>
-        {mode?.form === 'edit' && onEdit ? (
+        {mode?.form === 'edit' ? (
           <CommentForm
             label="Edit comment"
             submitLabel="Save changes"
@@ -104,7 +114,7 @@ export function CommentRow({
             failedMessage="Couldn’t save. Your text is still here. Try again."
             initialText={comment.text}
             closedReason={closedReason}
-            onSubmit={(next) => onEdit(next).then(closeThis)}
+            onSubmit={(next) => onEdit!(next).then(closeThis)}
             onCancel={cancel}
           />
         ) : (
@@ -127,14 +137,14 @@ export function CommentRow({
             {reply.text}
           </div>
         ))}
-        {mode?.form === 'reply' && onReply && (
+        {mode?.form === 'reply' && (
           <div className="mt-2">
             <CommentForm
               label="Reply"
               placeholder="Add a reply"
               submitLabel="Post reply"
               closedReason={closedReason}
-              onSubmit={(next) => onReply(next).then(closeThis)}
+              onSubmit={(next) => onReply!(next).then(closeThis)}
               onCancel={cancel}
             />
           </div>
@@ -206,14 +216,16 @@ function ToggleButton({
   onToggle: () => Promise<unknown>
 }) {
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
   const verb = resolved ? 'reopen' : 'resolve'
 
   async function toggle() {
     if (busy) return
     setBusy(true)
-    setFailed(false)
-    await onToggle().catch(() => setFailed(true))
+    setFailed(null)
+    await onToggle().catch((error: unknown) =>
+      setFailed(error instanceof CommentError ? error.message : `Couldn’t ${verb}. Try again.`),
+    )
     setBusy(false)
   }
 
@@ -223,8 +235,11 @@ function ToggleButton({
       <RowButton aria-busy={busy} onClick={toggle}>
         {resolved ? 'Reopen' : 'Resolve'}
       </RowButton>
-      <p role="alert" className="order-last basis-full px-2 text-[13px] text-destructive empty:hidden">
-        {failed && `Couldn’t ${verb}. Try again.`}
+      <p
+        role="alert"
+        className="order-last basis-full px-2 text-[13px] text-destructive empty:hidden"
+      >
+        {failed}
       </p>
     </>
   )
