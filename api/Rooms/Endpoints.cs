@@ -20,6 +20,10 @@ public static class RoomEndpoints
 {
     private const int RoomsPerDay = 200;
 
+    // Many more than one review needs. They stop a person with a link from filling the database.
+    private const int GuestsPerRoom = 100;
+    private const int InvitesPerRoom = 100;
+
     /// <summary>Any fixed number. It names the lock that CreateRoom takes.</summary>
     private const long CreateRoomLock = 1;
 
@@ -36,14 +40,17 @@ public static class RoomEndpoints
 
     private static async Task<IResult> CreateRoom(AppDb db, Tokens tokens, TimeProvider clock, CancellationToken cancel)
     {
+        var now = clock.GetUtcNow();
+        var today = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero); // Midnight UTC.
+
+        // On a full day, refuse before the lock below, so that a flood of requests does not queue for it.
+        if (await IsFull()) return NoRoomsLeft();
+
         // One at a time until the commit, or two requests could both count 199 rooms and both add one.
         await using var transaction = await db.Database.BeginTransactionAsync(cancel);
         await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({CreateRoomLock})", cancel);
 
-        var now = clock.GetUtcNow();
-        var today = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero); // Midnight UTC.
-        if (await db.Rooms.CountAsync(r => r.CreatedAt >= today, cancel) >= RoomsPerDay)
-            return Results.Problem("No new rooms left today. Try again tomorrow.", statusCode: StatusCodes.Status429TooManyRequests);
+        if (await IsFull()) return NoRoomsLeft();
 
         var room = new Room { Id = Guid.NewGuid(), CreatedAt = now, LastActiveAt = now };
         var (lead, guestKey) = NewGuest(room.Id, Role.Lead);
@@ -60,6 +67,11 @@ public static class RoomEndpoints
         await transaction.CommitAsync(cancel);
 
         return Results.Ok(new JoinResponse(guestKey, TokenFor(lead, lead.Role, tokens), lead.Role));
+
+        async Task<bool> IsFull() => await db.Rooms.CountAsync(r => r.CreatedAt >= today, cancel) >= RoomsPerDay;
+
+        static IResult NoRoomsLeft() => Results.Problem(
+            "No new rooms left today. Try again tomorrow.", statusCode: StatusCodes.Status429TooManyRequests);
     }
 
     private static async Task<IResult> JoinRoom(
@@ -77,6 +89,10 @@ public static class RoomEndpoints
         var guest = guestKey is null ? null : await FindGuest(db, guestKey, invite.RoomId, cancel);
         if (guest is null)
         {
+            // KeepActive locked the room, so two people cannot both become guest 100.
+            if (await db.Guests.CountAsync(g => g.RoomId == invite.RoomId, cancel) >= GuestsPerRoom)
+                return Results.Problem("This room has no place for more guests.", statusCode: StatusCodes.Status409Conflict);
+
             (guest, guestKey) = NewGuest(invite.RoomId, invite.Role);
             db.Guests.Add(guest);
         }
@@ -116,6 +132,9 @@ public static class RoomEndpoints
         // A token can live longer than its room.
         if (!await KeepActive(db, actor.RoomId, clock, cancel)) return Results.NotFound();
 
+        if (await db.Invites.CountAsync(i => i.RoomId == actor.RoomId, cancel) >= InvitesPerRoom)
+            return Results.Problem("This room has no more invites. Use an earlier link.", statusCode: StatusCodes.Status409Conflict);
+
         var code = Secrets.New();
         db.Invites.Add(new Invite { CodeHash = Secrets.Hash(code), RoomId = actor.RoomId, Role = request.Role });
         await db.SaveChangesAsync(cancel);
@@ -128,7 +147,7 @@ public static class RoomEndpoints
     /// Notes that the room is in use. False if it no longer exists. In a transaction this also
     /// locks the room until the commit, so it cannot be deleted halfway.
     /// </summary>
-    private static async Task<bool> KeepActive(AppDb db, Guid roomId, TimeProvider clock, CancellationToken cancel)
+    public static async Task<bool> KeepActive(AppDb db, Guid roomId, TimeProvider clock, CancellationToken cancel)
     {
         var now = clock.GetUtcNow();
         var changed = await db.Rooms.Where(r => r.Id == roomId)

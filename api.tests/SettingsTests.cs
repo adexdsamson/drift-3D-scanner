@@ -44,6 +44,18 @@ public class SettingsTests
         Assert.Contains("SiteUrl", error.Message);
     }
 
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("many")]
+    public async Task Proxy_hops_must_be_a_count(string hops)
+    {
+        await using var api = new ApiFactory();
+
+        var error = Assert.Throws<InvalidOperationException>(() => Start(api, "Production", "ProxyHops", hops));
+
+        Assert.Contains("ProxyHops", error.Message);
+    }
+
     [Fact]
     public async Task Path_in_site_url_is_ignored()
     {

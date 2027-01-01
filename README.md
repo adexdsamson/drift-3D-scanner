@@ -51,6 +51,8 @@ dotnet tool restore
 dotnet ef migrations add NameOfTheChange --project api
 ```
 
+Rooms close after 7 days without activity. The API deletes them when it starts and once a day.
+
 ## Open your own scan
 
 "Open file" reads LAS and LAZ files up to version 1.4 and 500 MB. The file stays on your
@@ -94,10 +96,24 @@ asks for two values, which are never saved in this repository:
 - `ConnectionStrings__Drift`: the PostgreSQL connection string in the .NET form
   (`Host=...;Database=...;Username=...;Password=...;SSL Mode=VerifyFull`), not the
   `postgresql://` form.
-- `SiteUrl`: the address of the web app. Browsers on any other site cannot call the API.
+- `SiteUrl`: the address of the web app. The API refuses requests from pages on any other site.
 
 Render makes the third one, `TokenKey`, itself. It signs the session tokens and has 32 characters
 or more. If it leaks, change it: old tokens stop working and the web app asks for new ones. On your
 own machine the API makes a new key at each start.
+
+The API allows 60 requests a minute from one address. It reads that address from the end of the
+`X-Forwarded-For` header, and `ProxyHops` in `render.yaml` says how many proxies add to it. Render
+does not document the number, so check it after the first deploy:
+
+```sh
+for i in $(seq 61); do
+  curl -s -o /dev/null -w '%{http_code}\n' -H "X-Forwarded-For: 198.51.100.$i" https://YOUR-API/health
+done
+```
+
+- The last answer must be 429. If all are 200, clients can invent an address: lower `ProxyHops`.
+- Right after that, open `/health` on a phone without Wi-Fi. It must work. If it gives 429, people
+  share one limit: raise `ProxyHops` by one and do both checks again.
 
 Automatic deploys are off, so start each deploy on Render by hand for now.

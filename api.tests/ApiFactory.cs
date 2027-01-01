@@ -34,8 +34,24 @@ public class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("ConnectionStrings:Drift", connectionString);
         builder.UseSetting("SiteUrl", SiteUrl + "/");
         builder.UseSetting("TokenKey", TokenKey);
+        builder.UseSetting("ProxyHops", "1");
         builder.ConfigureTestServices(services => services.AddSingleton(Clock));
     }
+
+    /// <summary>Gives each client its own address, as the host's proxy would, or all tests would share one request limit.</summary>
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", NewAddress());
+    }
+
+    public static string NewAddress()
+    {
+        var n = Interlocked.Increment(ref lastAddress);
+        return $"10.{n >> 16 & 255}.{n >> 8 & 255}.{n & 255}";
+    }
+
+    private static int lastAddress;
 
     /// <summary>A new connection to the test database, as one request would get. Dispose it after use.</summary>
     public AppDb OpenDb() => new(new DbContextOptionsBuilder<AppDb>().UseNpgsql(connectionString).Options);

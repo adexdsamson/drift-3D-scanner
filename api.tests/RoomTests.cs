@@ -303,6 +303,70 @@ public class RoomTests(ApiFactory api) : IClassFixture<ApiFactory>
         Assert.Equal(15, answers.Count(a => a.StatusCode == HttpStatusCode.TooManyRequests));
     }
 
+    [Fact]
+    public async Task Full_day_is_refused_without_waiting_for_the_lock()
+    {
+        await using var full = await ApiWithRooms(today: 200, yesterday: 0);
+        var http = full.CreateClient();
+        await using var db = full.OpenDb();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancel);
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(1)", cancel); // The lock that CreateRoom takes.
+
+        var answer = await http.PostAsync("/api/rooms", null, cancel).WaitAsync(TimeSpan.FromSeconds(10), cancel);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, answer.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(null, HttpStatusCode.OK)]
+    [InlineData(ApiFactory.SiteUrl, HttpStatusCode.OK)]
+    [InlineData("https://other.example", HttpStatusCode.Forbidden)]
+    [InlineData("null", HttpStatusCode.Forbidden)] // What a browser sends from a sandboxed frame.
+    public async Task Page_on_another_site_cannot_create_a_room(string? origin, HttpStatusCode expected)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/rooms");
+        if (origin is not null) request.Headers.Add("Origin", origin);
+
+        var response = await api.CreateClient().SendAsync(request, cancel);
+
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Guest_101_is_409_but_a_known_guest_can_return()
+    {
+        var lead = await client.CreateRoom();
+        var code = await client.Invite(lead.Token, "Viewer");
+        var roomId = RoomId(lead.Token);
+        await using var db = api.OpenDb();
+        // The room has the lead and the sample author.
+        for (var i = 0; i < 97; i++)
+            db.Guests.Add(new Guest { RoomId = roomId, Name = "Test guest", KeyHash = Guid.NewGuid().ToString() });
+        await db.SaveChangesAsync(cancel);
+
+        var guest100 = await client.Join(code);
+        var guest101 = await client.Post("/api/rooms/join", new { code });
+
+        Assert.Equal(HttpStatusCode.Conflict, guest101.StatusCode);
+        Assert.Equal(guest100.GuestKey, (await client.Join(code, guest100.GuestKey)).GuestKey);
+        Assert.Equal(100, await db.Guests.CountAsync(g => g.RoomId == roomId, cancel));
+    }
+
+    [Fact]
+    public async Task Invite_101_is_409()
+    {
+        var lead = await client.CreateRoom();
+        var roomId = RoomId(lead.Token);
+        await using var db = api.OpenDb();
+        for (var i = 0; i < 99; i++) db.Invites.Add(new Invite { RoomId = roomId, CodeHash = Guid.NewGuid().ToString() });
+        await db.SaveChangesAsync(cancel);
+
+        await client.Invite(lead.Token, "Viewer");
+        var invite101 = await client.Post("/api/invites", new { role = "Viewer" }, lead.Token);
+
+        Assert.Equal(HttpStatusCode.Conflict, invite101.StatusCode);
+    }
+
     /// <summary>Its own API and database, where it is always noon, with some rooms made before.</summary>
     private async Task<ApiFactory> ApiWithRooms(int today, int yesterday)
     {

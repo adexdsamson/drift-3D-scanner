@@ -11,6 +11,8 @@ services:
     envVars:
       - key: PORT # where the .NET image listens
         value: '8080'
+      - key: ProxyHops # how many of Render's proxies add an address; check it as in README.md
+        value: '1'
       # Secret or not known yet. Render asks for these, and they are never saved here.
       - key: ConnectionStrings__Drift
         sync: false

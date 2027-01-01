@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using Drift.Api;
 using Drift.Api.Auth;
 using Drift.Api.Comments;
 using Drift.Api.Data;
@@ -13,7 +15,7 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 
 // Settings. On a developer's machine they come from appsettings.Development.json,
-// on the host from the environment variables ConnectionStrings__Drift, SiteUrl and TokenKey.
+// on the host from the environment variables ConnectionStrings__Drift, SiteUrl, TokenKey and ProxyHops.
 var connectionString = builder.Configuration.GetConnectionString("Drift");
 if (string.IsNullOrWhiteSpace(connectionString))
     throw new InvalidOperationException("Set ConnectionStrings__Drift to the PostgreSQL connection string.");
@@ -21,6 +23,11 @@ if (string.IsNullOrWhiteSpace(connectionString))
 if (!Uri.TryCreate(builder.Configuration["SiteUrl"], UriKind.Absolute, out var siteUrl)
     || (siteUrl.Scheme != Uri.UriSchemeHttps && siteUrl.Scheme != Uri.UriSchemeHttp))
     throw new InvalidOperationException("Set SiteUrl to the address of the web app, such as https://example.com.");
+var siteOrigin = siteUrl.GetLeftPart(UriPartial.Authority); // What browsers send as Origin: no path.
+
+// Where this is wrong, the request limit is too: see RequestLimit.cs.
+if (!int.TryParse(builder.Configuration["ProxyHops"] ?? "0", out var proxyHops) || proxyHops < 0)
+    throw new InvalidOperationException("Set ProxyHops to the number of proxies in front of the API: 0 or more.");
 
 // Whoever knows this key can make a token for any room and any role.
 var tokenKey = builder.Configuration["TokenKey"];
@@ -38,11 +45,16 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(signingKey);
 builder.Services.AddSingleton<Tokens>();
 builder.Services.AddSingleton<Permissions>();
+builder.Services.AddHostedService<Expiry>();
+builder.Services.AddRequestLimit(proxyHops);
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     // Roles are "Viewer", "Reviewer" and "Lead" in JSON, not numbers.
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<Role>(allowIntegerValues: false));
+    // A comment's status is "open" or "resolved".
+    options.SerializerOptions.Converters.Add(
+        new JsonStringEnumConverter<CommentStatus>(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
     // A missing or null value that a request needs is a 400.
     options.SerializerOptions.RespectRequiredConstructorParameters = true;
     options.SerializerOptions.RespectNullableAnnotations = true;
@@ -57,9 +69,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
-// Browsers let only the web app's own pages call this API. An origin has no path.
+// Browsers let only the web app's own pages read what this API answers.
 builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
-    .WithOrigins(siteUrl.GetLeftPart(UriPartial.Authority))
+    .WithOrigins(siteOrigin)
     .AllowAnyHeader()
     .AllowAnyMethod()));
 
@@ -71,7 +83,23 @@ using (var scope = app.Services.CreateScope())
     await scope.ServiceProvider.GetRequiredService<AppDb>().Database.MigrateAsync();
 }
 
-app.UseCors(); // First, so that the web app can also read a refusal.
+app.UseForwardedHeaders(); // Takes the client's address from the proxy, for the request limit.
+app.UseCors(); // Before the refusals below, so that the web app can read them.
+
+// CORS hides the answer from another site's page, but a simple request such as "create a room" would
+// still run. Browsers say which site a request comes from, so refuse every other one.
+app.Use(async (context, next) =>
+{
+    var origin = context.Request.Headers.Origin.ToString();
+    if (origin != "" && !origin.Equals(siteOrigin, StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+    await next(context);
+});
+
+app.UseRateLimiter(); // Before the token check and the database, to keep a refusal cheap.
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -83,5 +111,6 @@ app.MapGet("/health", async (AppDb db, CancellationToken cancel) =>
     .AllowAnonymous();
 
 app.MapRooms();
+app.MapComments();
 
 app.Run();

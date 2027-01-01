@@ -86,5 +86,8 @@ public class AuditEntry
 
     /// <summary>The comment it was about, if any. That comment may be deleted since, so this is not a foreign key.</summary>
     public Guid? CommentId { get; set; }
+
+    /// <summary>That comment's number, to show also after it is deleted.</summary>
+    public int? CommentNumber { get; set; }
     public DateTimeOffset At { get; set; }
 }

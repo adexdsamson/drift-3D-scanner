@@ -1,0 +1,511 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using Drift.Api.Auth;
+using Drift.Api.Comments;
+using Drift.Api.Data;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Drift.Api.Tests;
+
+// The JSON that the web app expects (web/src/types/comment.ts).
+public record CameraJson(double[] Position, double[] Target);
+public record ReplyJson(Guid Id, string Text, string AuthorName, DateTimeOffset CreatedAt);
+public record CommentJson(
+    Guid Id, int Number, double[] Point, CameraJson Camera, string Text, string Status,
+    Guid AuthorId, string AuthorName, DateTimeOffset CreatedAt, ReplyJson[] Replies);
+public record HistoryJson(
+    Guid Id, string GuestName, string Action, Guid? CommentId, int? CommentNumber, DateTimeOffset At);
+
+/// <summary>
+/// Says yes to everything, except the one method named in Refused, and notes which were asked.
+/// The real rules are not repeated here: PermissionsTests.cs is for those.
+/// </summary>
+public class TestPermissions(string? refused = null) : Permissions
+{
+    public List<string> Asked { get; } = [];
+
+    public override bool CanAdd(Actor a) => Answer(nameof(CanAdd));
+    public override bool CanEditText(Actor a, CommentEntity c) => Answer(nameof(CanEditText));
+    public override bool CanSetStatus(Actor a, CommentEntity c) => Answer(nameof(CanSetStatus));
+    public override bool CanDelete(Actor a, CommentEntity c) => Answer(nameof(CanDelete));
+
+    private bool Answer(string method)
+    {
+        lock (Asked) Asked.Add(method);
+        return method != refused;
+    }
+}
+
+public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
+{
+    private static readonly double[] Point = [600050.25, 5100010.5, 302];
+    private static readonly object Camera = new { position = new[] { 1.5, 2, 3 }, target = new[] { 4, 5, 6.5 } };
+
+    private readonly CancellationToken cancel = TestContext.Current.CancellationToken;
+
+    /// <summary>With the real permissions.</summary>
+    private readonly RoomClient real = new(api.CreateClient());
+
+    /// <summary>Where every action is allowed.</summary>
+    private readonly RoomClient client = ClientWith(api, new TestPermissions());
+
+    private static RoomClient ClientWith(ApiFactory api, Permissions permissions) => new(api
+        .WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services.AddSingleton(permissions)))
+        .CreateClient());
+
+    // Who may do what. These use the real Permissions.
+
+    [Fact]
+    public async Task Viewer_post_is_403()
+    {
+        var viewer = await NewViewer();
+
+        var response = await real.Post("/api/comments", NewComment(), viewer);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(3, (await List(viewer)).Length);
+    }
+
+    [Theory]
+    [InlineData("PATCH", "", """{"text":"Changed"}""")]
+    [InlineData("PATCH", "", """{"status":"resolved"}""")]
+    [InlineData("DELETE", "", null)]
+    [InlineData("POST", "/replies", """{"text":"Hello"}""")]
+    public async Task Viewer_cannot_change_a_comment(string method, string path, string? json)
+    {
+        var viewer = await NewViewer();
+        var before = (await List(viewer))[0];
+
+        var response = await real.Send(new HttpMethod(method), $"/api/comments/{before.Id}{path}", viewer, Json(json));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equivalent(before, (await List(viewer))[0], strict: true);
+        Assert.Empty(await History(viewer));
+    }
+
+    [Theory]
+    [InlineData("CanAdd", "POST", "", """{"text":"Hi","point":[1,2,3],"camera":{"position":[1,2,3],"target":[1,2,3]}}""")]
+    [InlineData("CanAdd", "POST", "/{id}/replies", """{"text":"Hi"}""")]
+    [InlineData("CanEditText", "PATCH", "/{id}", """{"text":"Hi"}""")]
+    [InlineData("CanSetStatus", "PATCH", "/{id}", """{"status":"resolved"}""")]
+    [InlineData("CanDelete", "DELETE", "/{id}", null)]
+    public async Task Each_endpoint_asks_its_own_permission(string permission, string method, string path, string? json)
+    {
+        var token = (await real.CreateRoom()).Token;
+        path = "/api/comments" + path.Replace("{id}", (await List(token))[0].Id.ToString());
+        var refuses = new TestPermissions(refused: permission);
+        var allows = new TestPermissions();
+
+        var refused = await ClientWith(api, refuses).Send(new HttpMethod(method), path, token, Json(json));
+        var allowed = await ClientWith(api, allows).Send(new HttpMethod(method), path, token, Json(json));
+
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.True(allowed.IsSuccessStatusCode);
+        Assert.Equal([permission], refuses.Asked);
+        Assert.Equal([permission], allows.Asked);
+    }
+
+    [Theory]
+    [InlineData("CanEditText")]
+    [InlineData("CanSetStatus")]
+    public async Task Changing_text_and_status_needs_both_permissions(string refused)
+    {
+        var token = (await real.CreateRoom()).Token;
+        var before = (await List(token))[0];
+
+        var response = await ClientWith(api, new TestPermissions(refused))
+            .Send(HttpMethod.Patch, $"/api/comments/{before.Id}", token, new { text = "Changed", status = "resolved" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equivalent(before, (await List(token))[0], strict: true);
+    }
+
+    [Theory]
+    [InlineData("PATCH", "", """{"text":"Changed"}""")]
+    [InlineData("DELETE", "", null)]
+    [InlineData("POST", "/replies", """{"text":"Hello"}""")]
+    public async Task Other_room_comment_is_404(string method, string path, string? json)
+    {
+        var mine = (await real.CreateRoom()).Token;
+        var theirs = (await real.CreateRoom()).Token;
+        var comment = (await List(theirs))[0];
+        var permissions = new TestPermissions();
+
+        var response = await ClientWith(api, permissions)
+            .Send(new HttpMethod(method), $"/api/comments/{comment.Id}{path}", mine, Json(json));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(permissions.Asked);
+        Assert.Equivalent(comment, (await List(theirs))[0], strict: true);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/comments")]
+    [InlineData("POST", "/api/comments")]
+    [InlineData("PATCH", "/api/comments/00000000-0000-0000-0000-000000000001")]
+    [InlineData("DELETE", "/api/comments/00000000-0000-0000-0000-000000000001")]
+    [InlineData("POST", "/api/comments/00000000-0000-0000-0000-000000000001/replies")]
+    [InlineData("GET", "/api/history")]
+    public async Task No_token_is_401(string method, string path)
+    {
+        var response = await client.Send(new HttpMethod(method), path, token: null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    // What a request may contain.
+
+    [Fact]
+    public async Task Text_501_is_400()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var path = $"/api/comments/{(await List(token))[0].Id}";
+        var tooLong = new string('x', 501);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/comments", NewComment(tooLong), token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post($"{path}/replies", new { text = tooLong }, token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await client.Send(HttpMethod.Patch, path, token, new { text = tooLong })).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("\"\"")]
+    [InlineData("\"  \\n \"")]
+    [InlineData("null")]
+    [InlineData("5")]
+    [InlineData("\"a\\u0000b\"")] // PostgreSQL cannot store this character.
+    [InlineData("\"a\\ud800b\"")] // Half of a character.
+    public async Task Bad_text_is_400(string text)
+    {
+        var token = (await client.CreateRoom()).Token;
+        var path = $"/api/comments/{(await List(token))[0].Id}";
+        var comment = Json($$"""{"text":{{text}},"point":[1,2,3],"camera":{"position":[1,2,3],"target":[1,2,3]} }""")!;
+        object OnlyText() => Json($$"""{"text":{{text}} }""")!;
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post("/api/comments", comment, token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Post($"{path}/replies", OnlyText(), token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.Send(HttpMethod.Patch, path, token, OnlyText())).StatusCode);
+    }
+
+    [Fact]
+    public async Task Text_is_trimmed_before_it_is_measured()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var text = new string('x', 500);
+
+        var comment = await Add(token, $"  {text}\n");
+
+        Assert.Equal(text, comment.Text);
+    }
+
+    [Theory]
+    [InlineData("[1,2]", "[1,2,3]", "[1,2,3]")]
+    [InlineData("[1,2,3,4]", "[1,2,3]", "[1,2,3]")]
+    [InlineData("[1,2,1e999]", "[1,2,3]", "[1,2,3]")] // Read as infinity.
+    [InlineData("[1,2,null]", "[1,2,3]", "[1,2,3]")]
+    [InlineData("[1,2,\"NaN\"]", "[1,2,3]", "[1,2,3]")]
+    [InlineData("null", "[1,2,3]", "[1,2,3]")]
+    [InlineData("[1,2,3]", "[1,2]", "[1,2,3]")]
+    [InlineData("[1,2,3]", "[1,-1e999,3]", "[1,2,3]")]
+    [InlineData("[1,2,3]", "[1,2,3]", "[]")]
+    [InlineData("[1,2,3]", "[1,2,3]", "[1e999,2,3]")]
+    [InlineData("[1,2,3]", "[1,2,3]", "null")]
+    public async Task Bad_position_is_400(string point, string position, string target)
+    {
+        var token = (await client.CreateRoom()).Token;
+        var body = Json($$"""{"text":"Hi","point":{{point}},"camera":{"position":{{position}},"target":{{target}} } }""")!;
+
+        var response = await client.Post("/api/comments", body, token);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("""{"status":"closed"}""")]
+    [InlineData("""{"status":1}""")]
+    [InlineData("{}")]
+    public async Task Bad_change_is_400(string json)
+    {
+        var token = (await client.CreateRoom()).Token;
+        var comment = (await List(token))[0];
+
+        var response = await client.Send(HttpMethod.Patch, $"/api/comments/{comment.Id}", token, Json(json));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    // What the endpoints do.
+
+    [Fact]
+    public async Task Added_comment_is_in_the_list()
+    {
+        var lead = await client.CreateRoom();
+        var guestId = Guid.Parse(RoomClient.Claim(lead.Token, "guestId"));
+
+        var added = await Add(lead.Token, "Loose bolt");
+
+        Assert.Equal(4, added.Number);
+        Assert.Equal(Point, added.Point);
+        Assert.Equal([1.5, 2, 3], added.Camera.Position);
+        Assert.Equal([4, 5, 6.5], added.Camera.Target);
+        Assert.Equal("open", added.Status);
+        Assert.Equal(guestId, added.AuthorId);
+        Assert.NotEmpty(added.AuthorName);
+        Assert.Empty(added.Replies);
+        var list = await List(lead.Token);
+        Assert.Equal([1, 2, 3, 4], list.Select(c => c.Number));
+        Assert.Equal(added.Id, list[3].Id);
+        Assert.Equal("resolved", list[2].Status);
+    }
+
+    [Fact]
+    public async Task Author_and_status_in_the_request_are_ignored()
+    {
+        var token = (await client.CreateRoom()).Token;
+
+        var response = await client.Post("/api/comments", new
+        {
+            text = "Hi",
+            point = Point,
+            camera = Camera,
+            id = Guid.Empty,
+            number = 99,
+            status = "resolved",
+            authorId = Guid.Empty,
+            authorName = "Somebody else",
+        }, token);
+
+        var comment = await RoomClient.Read<CommentJson>(response);
+        Assert.NotEqual(Guid.Empty, comment.Id);
+        Assert.Equal(4, comment.Number);
+        Assert.Equal("open", comment.Status);
+        Assert.NotEqual(Guid.Empty, comment.AuthorId);
+        Assert.NotEqual("Somebody else", comment.AuthorName);
+    }
+
+    [Fact]
+    public async Task Patch_changes_only_what_it_names()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var comment = await Add(token, "Before");
+
+        var resolved = await Patch(token, comment.Id, new { status = "resolved" });
+        var edited = await Patch(token, comment.Id, new { text = " After " });
+        await Patch(token, comment.Id, new { text = "After" }); // Changes nothing, so it is not in the history.
+        var reopened = await Patch(token, comment.Id, new { status = "open" });
+
+        Assert.Equal(("Before", "resolved"), (resolved.Text, resolved.Status));
+        Assert.Equal(("After", "resolved"), (edited.Text, edited.Status));
+        Assert.Equal(("After", "open"), (reopened.Text, reopened.Status));
+        var history = await History(token);
+        Assert.Equal(["reopened", "edited", "resolved", "added"], history.Select(h => h.Action));
+        Assert.All(history, h => Assert.Equal((comment.Id, 4, comment.AuthorName), (h.CommentId, h.CommentNumber, h.GuestName)));
+    }
+
+    [Fact]
+    public async Task Replies_are_in_the_order_they_were_made()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var comment = await Add(token, "Question");
+        string[] texts = ["one", "two", "three", "four", "five"];
+
+        foreach (var text in texts)
+        {
+            var reply = await RoomClient.Read<ReplyJson>(
+                await client.Post($"/api/comments/{comment.Id}/replies", new { text = $" {text} " }, token));
+            Assert.Equal(text, reply.Text);
+            Assert.Equal(comment.AuthorName, reply.AuthorName);
+        }
+
+        Assert.Equal(texts, (await List(token))[3].Replies.Select(r => r.Text));
+        Assert.Equal(texts, (await Patch(token, comment.Id, new { status = "resolved" })).Replies.Select(r => r.Text));
+        Assert.Equal("replied", (await History(token))[1].Action);
+    }
+
+    [Fact]
+    public async Task Delete_is_in_history()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var comment = await Add(token, "Wrong place");
+        await client.Post($"/api/comments/{comment.Id}/replies", new { text = "Agreed" }, token);
+
+        var response = await client.Send(HttpMethod.Delete, $"/api/comments/{comment.Id}", token);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal(3, (await List(token)).Length);
+        var history = await History(token);
+        Assert.Equal(["deleted", "replied", "added"], history.Select(h => h.Action));
+        Assert.All(history, h => Assert.Equal((comment.Id, 4), (h.CommentId, h.CommentNumber)));
+        await using var db = api.OpenDb();
+        Assert.False(await db.Replies.AnyAsync(r => r.CommentId == comment.Id, cancel));
+    }
+
+    [Fact]
+    public async Task Patch_deleted_comment_is_404()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var path = $"/api/comments/{(await List(token))[0].Id}";
+        await client.Send(HttpMethod.Delete, path, token);
+
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.Send(HttpMethod.Patch, path, token, new { status = "resolved" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.Post($"{path}/replies", new { text = "Hi" }, token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.Send(HttpMethod.Delete, path, token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Number_of_a_deleted_comment_is_not_used_again()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var comment = await Add(token, "First");
+        await client.Send(HttpMethod.Delete, $"/api/comments/{comment.Id}", token);
+
+        Assert.Equal(5, (await Add(token, "Second")).Number);
+    }
+
+    [Fact]
+    public async Task Comment_101_is_409()
+    {
+        var token = (await client.CreateRoom()).Token;
+        await FillRoom(token, 99);
+
+        var comment100 = await Add(token, "Last");
+        var comment101 = await client.Post("/api/comments", NewComment(), token);
+        await client.Send(HttpMethod.Delete, $"/api/comments/{comment100.Id}", token);
+        var afterDelete = await client.Post("/api/comments", NewComment(), token);
+
+        Assert.Equal(HttpStatusCode.Conflict, comment101.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, afterDelete.StatusCode);
+    }
+
+    [Fact]
+    public async Task Comment_limit_and_numbers_hold_when_many_post_at_once()
+    {
+        var token = (await client.CreateRoom()).Token;
+        await FillRoom(token, 90);
+
+        var answers = await Task.WhenAll(
+            Enumerable.Range(0, 20).Select(_ => client.Post("/api/comments", NewComment(), token)));
+
+        Assert.Equal(10, answers.Count(a => a.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(10, answers.Count(a => a.StatusCode == HttpStatusCode.Conflict));
+        Assert.Equal(Enumerable.Range(1, 100), (await List(token)).Select(c => c.Number));
+    }
+
+    [Fact]
+    public async Task Every_change_keeps_the_room_active()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var roomId = RoomId(token);
+        var comment = await Add(token, "Hi");
+
+        foreach (var change in new Func<Task>[]
+        {
+            () => Add(token, "Hi"),
+            () => Patch(token, comment.Id, new { text = "Changed" }),
+            () => client.Post($"/api/comments/{comment.Id}/replies", new { text = "Hi" }, token),
+            () => client.Send(HttpMethod.Delete, $"/api/comments/{comment.Id}", token),
+        })
+        {
+            await using var db = api.OpenDb();
+            var old = DateTimeOffset.UtcNow.AddDays(-6);
+            await db.Rooms.Where(r => r.Id == roomId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.LastActiveAt, old), cancel);
+
+            await change();
+
+            var room = await db.Rooms.SingleAsync(r => r.Id == roomId, cancel);
+            Assert.InRange(room.LastActiveAt, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow);
+        }
+    }
+
+    [Fact]
+    public async Task Everything_in_a_closed_room_is_404()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var roomId = RoomId(token);
+        await using var db = api.OpenDb();
+        await db.Rooms.Where(r => r.Id == roomId).ExecuteDeleteAsync(cancel);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.Send(HttpMethod.Get, "/api/comments", token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.Send(HttpMethod.Get, "/api/history", token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.Post("/api/comments", NewComment(), token)).StatusCode);
+    }
+
+    [Fact]
+    public async Task History_has_the_newest_100_of_this_room_only()
+    {
+        var token = (await client.CreateRoom()).Token;
+        var other = (await client.CreateRoom()).Token;
+        await Add(other, "Elsewhere");
+        var start = DateTimeOffset.UtcNow;
+        await using var db = api.OpenDb();
+        for (var i = 1; i <= 101; i++)
+        {
+            db.AuditEntries.Add(new AuditEntry
+            {
+                RoomId = RoomId(token),
+                GuestName = $"Guest {i}",
+                Action = "added",
+                At = start.AddSeconds(i),
+            });
+        }
+        await db.SaveChangesAsync(cancel);
+
+        var history = await History(token);
+
+        Assert.Equal(Enumerable.Range(2, 100).Reverse().Select(i => $"Guest {i}"), history.Select(h => h.GuestName));
+    }
+
+    private static object NewComment(string text = "Loose rock") => new { text, point = Point, camera = Camera };
+
+    /// <summary>Sends this text as it is, also when it is not what C# would write.</summary>
+    private static object? Json(string? json) =>
+        json is null ? null : new StringContent(json, Encoding.UTF8, MediaTypeHeaderValue.Parse("application/json"));
+
+    private static Guid RoomId(string token) => Guid.Parse(RoomClient.Claim(token, "roomId"));
+
+    private async Task<string> NewViewer()
+    {
+        var lead = await real.CreateRoom();
+        return (await real.Join(await real.Invite(lead.Token, "Viewer"))).Token;
+    }
+
+    private async Task<CommentJson> Add(string token, string text) =>
+        await RoomClient.Read<CommentJson>(await client.Post("/api/comments", NewComment(text), token));
+
+    private async Task<CommentJson> Patch(string token, Guid id, object change) =>
+        await RoomClient.Read<CommentJson>(await client.Send(HttpMethod.Patch, $"/api/comments/{id}", token, change));
+
+    private async Task<CommentJson[]> List(string token) =>
+        await RoomClient.Read<CommentJson[]>(await real.Send(HttpMethod.Get, "/api/comments", token));
+
+    private async Task<HistoryJson[]> History(string token) =>
+        await RoomClient.Read<HistoryJson[]>(await real.Send(HttpMethod.Get, "/api/history", token));
+
+    /// <summary>Adds comments straight to the database until the room has this many.</summary>
+    private async Task FillRoom(string token, int count)
+    {
+        await using var db = api.OpenDb();
+        var room = await db.Rooms.SingleAsync(r => r.Id == RoomId(token), cancel);
+        while (room.NextCommentNumber <= count)
+        {
+            db.Comments.Add(new CommentEntity
+            {
+                RoomId = room.Id,
+                Number = room.NextCommentNumber++,
+                Point = Point,
+                CameraPosition = Point,
+                CameraTarget = Point,
+                Text = "Loose rock",
+                AuthorId = Guid.Parse(RoomClient.Claim(token, "guestId")),
+                AuthorName = "Test guest",
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+        }
+        await db.SaveChangesAsync(cancel);
+    }
+}

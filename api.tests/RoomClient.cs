@@ -28,16 +28,20 @@ public class RoomClient(HttpClient http)
     public async Task<string> Invite(string token, string role) =>
         (await Read<InviteAnswer>(await Post("/api/invites", new { role }, token))).Code;
 
-    public async Task<HttpResponseMessage> Post(string path, object body, string? token = null)
+    public Task<HttpResponseMessage> Post(string path, object body, string? token = null) =>
+        Send(HttpMethod.Post, path, token, body);
+
+    public async Task<HttpResponseMessage> Send(HttpMethod method, string path, string? token, object? body = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null) request.Content = body as HttpContent ?? JsonContent.Create(body);
         if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await http.SendAsync(request, Cancel);
     }
 
     public static string Claim(string token, string name) => new JsonWebToken(token).GetClaim(name).Value;
 
-    private static async Task<T> Read<T>(HttpResponseMessage response)
+    public static async Task<T> Read<T>(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<T>(Cancel))!;

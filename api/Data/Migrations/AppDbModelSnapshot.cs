@@ -38,6 +38,9 @@ namespace Drift.Api.Data.Migrations
                     b.Property<Guid?>("CommentId")
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("CommentNumber")
+                        .HasColumnType("integer");
+
                     b.Property<string>("GuestName")
                         .IsRequired()
                         .HasColumnType("text");
