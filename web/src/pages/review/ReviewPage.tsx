@@ -1,56 +1,66 @@
-import { useMemo } from 'react'
-import { OrbitControls } from '@react-three/drei'
-import { Canvas } from '@react-three/fiber'
+import { useRef } from 'react'
+import { CommentPanel, PANEL_INSET } from '@/components/layouts/CommentPanel/CommentPanel'
+import { CommentSheet, SHEET_INSET } from '@/components/layouts/CommentPanel/CommentSheet'
+import { Pins } from '@/components/layouts/ScanViewer/Pins'
+import { ScanView, type ScanViewHandle } from '@/components/layouts/ScanViewer/ScanView'
+import { ViewControls } from '@/components/layouts/ScanViewer/ViewControls'
 import { Button } from '@/components/ui/button'
-import { useThemeColour } from '@/lib/theme'
+import { useIsPhone } from '@/hooks/useIsPhone'
+import { Toaster } from '@/hooks/useToaster'
+import { useComments } from '@/services/comments/hooks'
 import { useScan } from '@/services/scan'
+import { useViewer } from '@/store/viewerSlice'
 import type { Scan } from '@/types/scan'
 
 const SAMPLE_URL = `${import.meta.env.BASE_URL}sample.ply`
 
-function ScanCanvas({ scan }: { scan: Scan }) {
-  const colour = useThemeColour('--muted-foreground')
-  // The points are centred on 0,0,0, so the furthest one gives the scan's size.
-  const radius = useMemo(() => {
-    let furthest = 0
-    const p = scan.positions
-    for (let i = 0; i < p.length; i += 3) {
-      furthest = Math.max(furthest, Math.hypot(p[i], p[i + 1], p[i + 2]))
-    }
-    return furthest || 1
-  }, [scan])
+function Review({ scan }: { scan: Scan }) {
+  const view = useRef<ScanViewHandle>(null)
+  const phone = useIsPhone()
+  const comments = useComments().data ?? []
+  const { pointSize, focus, panelOpen, selection, showComment, draft, startDraft } = useViewer()
+  const setSheetOpen = useViewer((state) => state.setSheetOpen)
+  const draftPoint = phone ? undefined : draft?.point
+  const insetRight = panelOpen && !phone ? PANEL_INSET : 0
 
   return (
-    <Canvas
-      frameloop="demand"
-      camera={{
-        up: [0, 0, 1], // PLY scans are Z-up
-        position: [-radius * 0.8, -radius * 1.2, radius * 0.8],
-        near: radius / 1000,
-        far: radius * 20,
-      }}
-    >
-      <points>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" args={[scan.positions, 3]} />
-        </bufferGeometry>
-        <pointsMaterial color={colour} size={0.06} />
-      </points>
-      <OrbitControls makeDefault />
-    </Canvas>
+    <main className="h-full">
+      <ScanView
+        ref={view}
+        scan={scan}
+        pointSize={pointSize}
+        focus={focus}
+        onPick={phone ? undefined : (point, camera) => startDraft({ point, camera })}
+        insetRight={insetRight}
+        insetBottom={phone ? SHEET_INSET : 0}
+      >
+        <Pins
+          comments={comments}
+          selectedId={selection?.id}
+          draft={draftPoint}
+          onSelect={(comment) => {
+            showComment(comment)
+            if (phone) setSheetOpen(true) // or its words stay out of sight
+          }}
+        />
+      </ScanView>
+      <output className="material absolute top-20 left-3 rounded-md px-3.5 py-2 text-[13px] tabular-nums empty:hidden">
+        {draftPoint &&
+          `E ${draftPoint[0].toFixed(2)}, N ${draftPoint[1].toFixed(2)}, height ${draftPoint[2].toFixed(2)} m`}
+      </output>
+      <ViewControls scan={scan} legendOnly={phone} onReset={() => view.current?.resetView()} />
+      {/* Hidden on a phone, not removed, so that a narrower window does not lose what was typed. */}
+      <CommentPanel hidden={phone} onCancelDraft={() => view.current?.focus()} />
+      {phone && <CommentSheet />}
+      <Toaster insetRight={insetRight} />
+    </main>
   )
 }
 
 export function ReviewPage() {
   const scan = useScan(SAMPLE_URL)
 
-  if (scan.data) {
-    return (
-      <main className="h-full">
-        <ScanCanvas scan={scan.data} />
-      </main>
-    )
-  }
+  if (scan.data) return <Review scan={scan.data} />
   return (
     <main className="grid h-full place-content-center justify-items-center gap-3 text-sm">
       {scan.isError ? (

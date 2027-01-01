@@ -14,6 +14,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@adexdsamson/forge": "~1.1",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "~9.8.0",
     "@tanstack/react-query": "^5.109.0",
@@ -22,13 +23,17 @@
     "radix-ui": "^1.10.1",
     "react": "~19.3.0",
     "react-dom": "~19.3.0",
+    "react-hook-form": "^7.95.0",
     "react-router": "^8.5.5",
     "tailwind-merge": "^3.7.3",
-    "three": "^0.188.0"
+    "three": "^0.188.0",
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "~4.3.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
@@ -38,6 +43,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^17.15.1",
+    "jsdom": "^31.3.0",
     "tailwindcss": "~4.3.0",
     "typescript": "~6.0.0",
     "typescript-eslint": "^8.79.0",
