@@ -81,11 +81,11 @@ function roomForColour(count: number, rgb: number[] | undefined, properties: Pro
 function toBytes(rgb: Numbers): Uint8Array {
   if (rgb instanceof Uint8Array) return rgb
   let largest = 0
-  for (const value of rgb) if (value > largest) largest = value
+  for (const value of rgb) if (value > largest && value < Infinity) largest = value
   const full = largest > 255 ? 65535 : largest > 1 ? 255 : 1
   const bytes = new Uint8Array(rgb.length)
   rgb.forEach((value, i) => {
-    bytes[i] = Math.round(Math.max(0, Math.min(1, value / full)) * 255)
+    bytes[i] = Number.isFinite(value) ? Math.round(Math.max(0, Math.min(1, value / full)) * 255) : 0
   })
   return bytes
 }
@@ -157,13 +157,63 @@ function parsePly(buffer: ArrayBuffer): Points {
   return { raw, colors: rgb && toBytes(rgb) }
 }
 
+/** How long to wait for more data, in milliseconds. */
+const MAX_SILENCE = 30_000
+
+export class StalledError extends Error {
+  constructor() {
+    super('The download stopped. Check your connection.')
+  }
+}
+
+export type LoadOptions = {
+  /** The bytes in the file, for when the server does not say. */
+  size?: number
+  onProgress?: (loaded: number, total?: number) => void
+}
+
+/** A slow download may take as long as it needs, but not one that gets no data. */
+async function download(url: string, { size, onProgress }: LoadOptions): Promise<ArrayBuffer> {
+  const stop = new AbortController()
+  const startTimer = () => setTimeout(() => stop.abort(new StalledError()), MAX_SILENCE)
+  let timer = startTimer()
+  try {
+    const response = await fetch(url, { signal: stop.signal })
+    if (!response.ok || !response.body) {
+      throw new Error(`The scan download failed (${response.status}).`)
+    }
+    // The length of a compressed file is not that of the data that comes out.
+    const isCompressed = response.headers.has('content-encoding')
+    const length = isCompressed ? 0 : Number(response.headers.get('content-length'))
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let loaded = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      clearTimeout(timer)
+      timer = startTimer()
+      chunks.push(value)
+      loaded += value.length
+      onProgress?.(loaded, length || size)
+    }
+    const bytes = new Uint8Array(loaded)
+    let at = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, at)
+      at += chunk.length
+    }
+    return bytes.buffer
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Load a PLY scan. Parsed here because three's PLYLoader stores Float32 before
  * anyone can recentre, which moves points at mine-grid coordinates by up to 25 cm.
  */
-export async function loadScan(url: string): Promise<Scan> {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`The scan download failed (${response.status}).`)
-  const { raw, colors } = dropBadPoints(parsePly(await response.arrayBuffer()))
+export async function loadScan(url: string, options: LoadOptions = {}): Promise<Scan> {
+  const { raw, colors } = dropBadPoints(parsePly(await download(url, options)))
   return { ...recentre(raw), colors, count: raw.length / 3 }
 }

@@ -11,7 +11,8 @@ This is a personal project. AI tools were used to build it.
 ## Scan credit
 
 The demo is built for "UWB Measurements and 3D Model of a Mine Tunnel",
-[zenodo.org/records/18835599](https://zenodo.org/records/18835599), CC BY 4.0.
+[zenodo.org/records/18835599](https://zenodo.org/records/18835599),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 `web/public/sample.ply` is the point cloud of that record, `Cave_Segment1.ply`, with fewer points:
 `scripts/prepare_sample.py` kept 925,919 of the 22,375,755 points, spread evenly over the file, to

@@ -37,6 +37,9 @@ public class RoomTests(ApiFactory api) : IClassFixture<ApiFactory>
         Assert.Equal([1, 2, 3], comments.Select(c => c.Number));
         Assert.Equal(4, (await db.Rooms.SingleAsync(r => r.Id == roomId, cancel)).NextCommentNumber);
 
+        // It is a real mine, so nobody may take them for real reports.
+        Assert.All(comments, c => Assert.StartsWith("Example: ", c.Text));
+
         // The author is a guest of the room, but not the lead.
         var author = await db.Guests.SingleAsync(g => g.Id == comments[0].AuthorId, cancel);
         Assert.Equal(roomId, author.RoomId);
