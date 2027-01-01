@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useRef } from 'react'
 import type { KeyboardEvent, PointerEvent, ReactNode, Ref, RefObject } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { toFile, toScene } from '@/lib/scan/recentre'
-import { flickSpeed, isClick, movePress, startPress, type Press } from '@/lib/scan/pick'
+import { clickOf, flickSpeed, movePress, startPress, type Press } from '@/lib/scan/pick'
 import type { CameraPose, Scan, Vec3 } from '@/types/scan'
 import { CameraRig, type Rig } from './CameraRig'
 import { ScanPoints } from './ScanPoints'
@@ -67,11 +67,14 @@ export function ScanView({
   }
 
   function onPointerDown(event: PointerEvent) {
-    rig.current?.stop()
+    press.current = null
+    if (!rig.current) return
+    rig.current.stop()
     // A second finger makes it a zoom. A press on a pin belongs to the pin.
-    const canPick =
-      event.isPrimary && event.button === 0 && event.target instanceof HTMLCanvasElement
-    press.current = canPick ? startPress(event.pointerId, event.clientX, event.clientY, event.timeStamp) : null
+    if (!event.isPrimary || event.button !== 0) return
+    if (!(event.target instanceof HTMLCanvasElement)) return
+    const { pointerId, clientX, clientY, timeStamp } = event
+    press.current = startPress(pointerId, clientX, clientY, timeStamp, rig.current.pose())
   }
 
   function onPointerMove(event: PointerEvent) {
@@ -83,7 +86,8 @@ export function ScanView({
     const released = press.current
     if (released?.pointerId !== event.pointerId) return
     press.current = null
-    if (!isClick(released, event.pointerId)) {
+    const click = clickOf(released, event.pointerId)
+    if (!click) {
       // With these keys the drag moved the view sideways instead.
       const panned = event.ctrlKey || event.metaKey || event.shiftKey
       const speed = flickSpeed(released, event.timeStamp)
@@ -91,7 +95,13 @@ export function ScanView({
       return
     }
     const canvas = event.currentTarget.getBoundingClientRect()
-    pick(event.clientX - canvas.left, event.clientY - canvas.top, CLICK_REACH)
+    rig.current?.cutTo(click.view)
+    pick(click.at[0] - canvas.left, click.at[1] - canvas.top, CLICK_REACH)
+  }
+
+  function onWheel() {
+    rig.current?.stop()
+    press.current = null // or its click would undo the zoom
   }
 
   function onKeyDown(event: KeyboardEvent) {
@@ -119,7 +129,7 @@ export function ScanView({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={() => (press.current = null)}
-      onWheelCapture={() => rig.current?.stop()}
+      onWheelCapture={onWheel}
       onKeyDown={onKeyDown}
     >
       <Canvas frameloop="demand" camera={{ up: [0, 0, 1], fov: 50 }}>

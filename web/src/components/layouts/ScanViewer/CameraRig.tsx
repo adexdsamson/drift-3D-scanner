@@ -23,6 +23,7 @@ export type Rig = {
   pose: () => CameraPose
   flyTo: (pose: CameraPose) => void
   flyHome: () => void
+  cutTo: (pose: CameraPose) => void
   /** Cut to the home view. */
   goHome: () => void
   /** Keep turning after a drag. `speed` is the pointer's, in pixels a second. */
@@ -115,6 +116,7 @@ export function CameraRig({ scan, insetRight, insetBottom, ref }: Props) {
       pose,
       stop: () => (motion.current = null),
       flyTo,
+      cutTo,
       flick: ([x, y]) => {
         if (prefersReducedMotion()) return
         // The same pixels to radians as OrbitControls, at half the speed.

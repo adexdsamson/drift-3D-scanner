@@ -1,3 +1,5 @@
+import type { CameraPose } from '@/types/scan'
+
 /** A press that moves this far is a rotate, even if it comes back. */
 const DRAG_PX = 6
 
@@ -17,10 +19,18 @@ export type Press = {
   time: number
   /** In pixels a second. */
   speed: [x: number, y: number]
+  /** The camera when it started. */
+  view: CameraPose
 }
 
-export function startPress(pointerId: number, x: number, y: number, time: number): Press {
-  return { pointerId, from: [x, y], dragged: false, last: [x, y], time, speed: [0, 0] }
+export function startPress(
+  pointerId: number,
+  x: number,
+  y: number,
+  time: number,
+  view: CameraPose,
+): Press {
+  return { pointerId, from: [x, y], dragged: false, last: [x, y], time, speed: [0, 0], view }
 }
 
 export function movePress(press: Press, x: number, y: number, time: number): Press {
@@ -31,8 +41,12 @@ export function movePress(press: Press, x: number, y: number, time: number): Pre
   return { ...press, dragged, last: [x, y], time, speed }
 }
 
-export function isClick(press: Press, pointerId: number) {
-  return press.pointerId === pointerId && !press.dragged
+/**
+ * Where to pick and in which view, or null if it was not a click. Both are from the start of
+ * the press: the camera turns from the first pixel, so a shaky click would miss otherwise.
+ */
+export function clickOf({ pointerId, dragged, from, view }: Press, released: number) {
+  return pointerId === released && !dragged ? { at: from, view } : null
 }
 
 /** The speed the pointer let go with, or null if it was not a flick. */
