@@ -1,7 +1,17 @@
 import { PerspectiveCamera, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import type { CameraPose, Vec3 } from '@/types/scan'
-import { homePose, orbitBy, startFlight, startSpin, stepFlight, stepSpin, zoomBy } from './camera'
+import {
+  homePose,
+  nearPlane,
+  orbitBy,
+  startFlight,
+  startSpin,
+  stepFlight,
+  stepSpin,
+  zoomBy,
+  zoomLimits,
+} from './camera'
 
 const pose = (position: Vec3, target: Vec3 = [0, 0, 0]): CameraPose => ({ position, target })
 const distance = (p: CameraPose) => Math.hypot(...p.position.map((v, i) => v - p.target[i]))
@@ -123,4 +133,24 @@ it.each([
   }
   expect(widest).toBeLessThanOrEqual(1)
   expect(widest).toBeGreaterThan(0.85)
+})
+
+describe('limits', () => {
+  it('lets you get as close to the rock in a 1 km scan as in a small one', () => {
+    expect(zoomLimits(500)[0]).toBeLessThanOrEqual(0.5)
+    expect(zoomLimits(5)[0]).toBeCloseTo(0.1)
+  })
+
+  it.each([0.05, 5, 500, 50_000])('can show all of a scan with a radius of %d m', (radius) => {
+    const [near, far] = zoomLimits(radius)
+    const tan = Math.tan((25 * Math.PI) / 180)
+    const home = distance(homePose([radius, 0, 0], tan * 0.5, tan))
+    expect(home).toBeGreaterThan(near)
+    expect(home).toBeLessThan(far)
+  })
+
+  it('draws rock at arm’s length when close, and never hides more than half a metre', () => {
+    expect(nearPlane(0.5)).toBeLessThan(0.01)
+    expect(nearPlane(100_000)).toBe(0.5)
+  })
 })

@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { CommentPanel, PANEL_INSET } from '@/components/layouts/CommentPanel/CommentPanel'
 import { CommentSheet, SHEET_INSET } from '@/components/layouts/CommentPanel/CommentSheet'
 import { Pins } from '@/components/layouts/ScanViewer/Pins'
@@ -8,20 +8,28 @@ import { Button } from '@/components/ui/button'
 import { useIsPhone } from '@/hooks/useIsPhone'
 import { Toaster } from '@/hooks/useToaster'
 import { useComments } from '@/services/comments/hooks'
-import { useScan } from '@/services/scan'
+import { useLocalFile, useScan } from '@/services/scan'
 import { useViewer } from '@/store/viewerSlice'
 import type { Scan } from '@/types/scan'
 
 const SAMPLE_URL = `${import.meta.env.BASE_URL}sample.ply`
 
-function Review({ scan }: { scan: Scan }) {
+function Review({ sample }: { sample: Scan }) {
   const view = useRef<ScanViewHandle>(null)
   const phone = useIsPhone()
   const comments = useComments().data ?? []
   const { pointSize, focus, panelOpen, selection, showComment, draft, startDraft } = useViewer()
   const setSheetOpen = useViewer((state) => state.setSheetOpen)
   const draftPoint = phone ? undefined : draft?.point
-  const insetRight = panelOpen && !phone ? PANEL_INSET : 0
+  const local = useViewer((state) => state.local)
+  const leaveScan = useViewer((state) => state.leaveScan)
+  const file = useLocalFile()
+  const scan = local?.scan ?? sample
+  const canComment = !phone && !local
+  const insetRight = panelOpen && canComment ? PANEL_INSET : 0
+
+  // Or the page would fly to an old comment when it opens again.
+  useEffect(() => leaveScan, [leaveScan])
 
   return (
     <main className="h-full">
@@ -30,28 +38,35 @@ function Review({ scan }: { scan: Scan }) {
         scan={scan}
         pointSize={pointSize}
         focus={focus}
-        onPick={phone ? undefined : (point, camera) => startDraft({ point, camera })}
+        onPick={canComment ? (point, camera) => startDraft({ point, camera }) : undefined}
         insetRight={insetRight}
-        insetBottom={phone ? SHEET_INSET : 0}
+        insetBottom={phone && !local ? SHEET_INSET : 0}
       >
-        <Pins
-          comments={comments}
-          selectedId={selection?.id}
-          draft={draftPoint}
-          onSelect={(comment) => {
-            showComment(comment)
-            if (phone) setSheetOpen(true) // or its words stay out of sight
-          }}
-        />
+        {!local && (
+          <Pins
+            comments={comments}
+            selectedId={selection?.id}
+            draft={draftPoint}
+            onSelect={(comment) => {
+              showComment(comment)
+              if (phone) setSheetOpen(true) // or its words stay out of sight
+            }}
+          />
+        )}
       </ScanView>
       <output className="material absolute top-20 left-3 rounded-md px-3.5 py-2 text-[13px] tabular-nums empty:hidden">
         {draftPoint &&
           `E ${draftPoint[0].toFixed(2)}, N ${draftPoint[1].toFixed(2)}, height ${draftPoint[2].toFixed(2)} m`}
       </output>
-      <ViewControls scan={scan} legendOnly={phone} onReset={() => view.current?.resetView()} />
-      {/* Hidden on a phone, not removed, so that a narrower window does not lose what was typed. */}
-      <CommentPanel hidden={phone} onCancelDraft={() => view.current?.focus()} />
-      {phone && <CommentSheet />}
+      <ViewControls
+        scan={scan}
+        legendOnly={phone}
+        file={file}
+        onReset={() => view.current?.resetView()}
+      />
+      {/* Hidden, not removed, so that a narrower window or a local file does not lose a reply. */}
+      <CommentPanel hidden={!canComment} onCancelDraft={() => view.current?.focus()} />
+      {phone && !local && <CommentSheet />}
       <Toaster insetRight={insetRight} />
     </main>
   )
@@ -60,7 +75,7 @@ function Review({ scan }: { scan: Scan }) {
 export function ReviewPage() {
   const scan = useScan(SAMPLE_URL)
 
-  if (scan.data) return <Review scan={scan.data} />
+  if (scan.data) return <Review sample={scan.data} />
   return (
     <main className="grid h-full place-content-center justify-items-center gap-3 text-sm">
       {scan.isError ? (

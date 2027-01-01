@@ -116,3 +116,19 @@ export function homePose(half: Vec3, tanX: number, tanY: number): CameraPose {
   distance = distance * HOME_MARGIN || 1
   return { position: [x * distance, y * distance, z * distance], target: [0, 0, 0] }
 }
+
+/**
+ * How near to and how far from its target the camera can go, for a scan of this radius. In
+ * metres for the near one, because people look at the same rock in a 1 km scan as in a small one.
+ */
+export function zoomLimits(radius: number): [near: number, far: number] {
+  return [Math.min(radius * 0.02, 0.5), radius * 8]
+}
+
+/**
+ * Nothing closer than this is drawn. It follows the distance to the target: small when close, so
+ * that the rock stays, and larger from far away, or depth would be too coarse to sort the points.
+ */
+export function nearPlane(distance: number) {
+  return Math.min(distance / 1000, 0.5)
+}
