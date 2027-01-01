@@ -8,6 +8,8 @@ export type Draft = Pick<NewComment, 'point' | 'camera'>
 /** A file from this computer. It has no comments: those belong to the sample. */
 export type LocalScan = { name: string; scan: Scan }
 
+export type PanelTab = 'comments' | 'history'
+
 type ViewerState = {
   /** In CSS pixels. */
   pointSize: number
@@ -17,6 +19,9 @@ type ViewerState = {
   focusOn: (pose: CameraPose) => void
   panelOpen: boolean
   setPanelOpen: (panelOpen: boolean) => void
+  /** What the panel shows. Comments are the only choice without a room. */
+  panelTab: PanelTab
+  setPanelTab: (panelTab: PanelTab) => void
   /** The comments on a phone. */
   sheetOpen: boolean
   setSheetOpen: (sheetOpen: boolean) => void
@@ -46,14 +51,16 @@ export const useViewer = create<ViewerState>()((set) => ({
   focusOn: (pose) => set({ focus: { ...pose } }),
   panelOpen: true,
   setPanelOpen: (panelOpen) => set({ panelOpen }),
+  panelTab: 'comments',
+  setPanelTab: (panelTab) => set({ panelTab }),
   sheetOpen: false,
   setSheetOpen: (sheetOpen) => set({ sheetOpen }),
   selection: null,
   select: (id) => set({ selection: { id } }),
   showComment: ({ id, camera }) =>
-    set({ selection: { id }, focus: { ...camera }, panelOpen: true }),
+    set({ selection: { id }, focus: { ...camera }, panelOpen: true, panelTab: 'comments' }),
   draft: null,
-  startDraft: (draft) => set({ draft, selection: null, panelOpen: true }),
+  startDraft: (draft) => set({ draft, selection: null, panelOpen: true, panelTab: 'comments' }),
   endDraft: () => set({ draft: null }),
   local: null,
   openLocal: (local) => set({ local, ...NOTHING_CHOSEN }),

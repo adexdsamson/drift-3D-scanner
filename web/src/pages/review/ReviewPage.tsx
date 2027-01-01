@@ -4,9 +4,15 @@ import { CommentSheet, SHEET_INSET } from '@/components/layouts/CommentPanel/Com
 import { Pins } from '@/components/layouts/ScanViewer/Pins'
 import { ScanView, type ScanViewHandle } from '@/components/layouts/ScanViewer/ScanView'
 import { ViewControls } from '@/components/layouts/ScanViewer/ViewControls'
+import { RoomControls } from '@/components/layouts/RoomControls/RoomControls'
+import { RoomStatus } from '@/components/layouts/RoomControls/RoomStatus'
+import { useHasRoomControls } from '@/components/layouts/RoomControls/useHasRoomControls'
 import { Button } from '@/components/ui/button'
+import { useAuthentication } from '@/hooks/useAuthentication'
 import { useIsPhone } from '@/hooks/useIsPhone'
 import { Toaster } from '@/hooks/useToaster'
+import { useAccess } from '@/services/comments/access'
+import { CommentsProvider } from '@/services/comments/CommentsProvider'
 import { useComments } from '@/services/comments/hooks'
 import { useLocalFile, useScan } from '@/services/scan'
 import { useViewer } from '@/store/viewerSlice'
@@ -26,6 +32,8 @@ function Review({ sample }: { sample: Scan }) {
   const file = useLocalFile()
   const scan = local?.scan ?? sample
   const canComment = !phone && !local
+  const canAdd = useAccess().add && canComment
+  const lowered = useHasRoomControls()
   const insetRight = panelOpen && canComment ? PANEL_INSET : 0
 
   // Or the page would fly to an old comment when it opens again.
@@ -38,7 +46,7 @@ function Review({ sample }: { sample: Scan }) {
         scan={scan}
         pointSize={pointSize}
         focus={focus}
-        onPick={canComment ? (point, camera) => startDraft({ point, camera }) : undefined}
+        onPick={canAdd ? (point, camera) => startDraft({ point, camera }) : undefined}
         insetRight={insetRight}
         insetBottom={phone && !local ? SHEET_INSET : 0}
       >
@@ -54,10 +62,14 @@ function Review({ sample }: { sample: Scan }) {
           />
         )}
       </ScanView>
-      <output className="material absolute top-20 left-3 rounded-md px-3.5 py-2 text-[13px] tabular-nums empty:hidden">
-        {draftPoint &&
-          `E ${draftPoint[0].toFixed(2)}, N ${draftPoint[1].toFixed(2)}, height ${draftPoint[2].toFixed(2)} m`}
-      </output>
+      <div className="pointer-events-none absolute top-20 left-3 grid max-w-[calc(100%-1.5rem)] justify-items-start gap-2 *:pointer-events-auto">
+        <output className="material rounded-md px-3.5 py-2 text-[13px] tabular-nums empty:hidden">
+          {draftPoint &&
+            `E ${draftPoint[0].toFixed(2)}, N ${draftPoint[1].toFixed(2)}, height ${draftPoint[2].toFixed(2)} m`}
+        </output>
+        {!local && <RoomStatus />}
+      </div>
+      {canComment && <RoomControls />}
       <ViewControls
         scan={scan}
         legendOnly={phone}
@@ -65,7 +77,11 @@ function Review({ sample }: { sample: Scan }) {
         onReset={() => view.current?.resetView()}
       />
       {/* Hidden, not removed, so that a narrower window or a local file does not lose a reply. */}
-      <CommentPanel hidden={!canComment} onCancelDraft={() => view.current?.focus()} />
+      <CommentPanel
+        hidden={!canComment}
+        lowered={lowered}
+        onCancelDraft={() => view.current?.focus()}
+      />
       {phone && !local && <CommentSheet />}
       <Toaster insetRight={insetRight} />
     </main>
@@ -74,8 +90,14 @@ function Review({ sample }: { sample: Scan }) {
 
 export function ReviewPage() {
   const scan = useScan(SAMPLE_URL)
+  useAuthentication() // now, so that the server wakes while the scan loads
 
-  if (scan.data) return <Review sample={scan.data} />
+  if (scan.data)
+    return (
+      <CommentsProvider>
+        <Review sample={scan.data} />
+      </CommentsProvider>
+    )
   return (
     <main className="grid h-full place-content-center justify-items-center gap-3 text-sm">
       {scan.isError ? (

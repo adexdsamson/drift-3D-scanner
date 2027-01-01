@@ -8,6 +8,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { CommentError } from '@/types/comment'
 
 type DeleteDialogProps = {
   number: number
@@ -21,23 +22,23 @@ type DeleteDialogProps = {
 /** Mount it to open it. Focus starts on the safe choice. */
 export function DeleteDialog({ number, onDelete, onClose, onClosed }: DeleteDialogProps) {
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
 
   async function remove() {
     setBusy(true)
-    setFailed(false)
+    setFailed(null)
     try {
       await onDelete()
       onClose()
-    } catch {
-      setFailed(true)
+    } catch (error) {
+      setFailed(error instanceof CommentError ? error.message : 'Couldn’t delete. Try again.')
       setBusy(false)
     }
   }
 
   return (
     <AlertDialog open onOpenChange={onClose}>
-      <AlertDialogContent 
+      <AlertDialogContent
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           onClosed()
@@ -48,7 +49,7 @@ export function DeleteDialog({ number, onDelete, onClose, onClosed }: DeleteDial
           Its replies are deleted too. This can’t be undone.
         </AlertDialogDescription>
         <p role="alert" className="mt-2 text-sm text-destructive empty:hidden">
-          {failed && 'Couldn’t delete. Try again.'}
+          {failed}
         </p>
         <AlertDialogFooter>
           <AlertDialogCancel asChild>

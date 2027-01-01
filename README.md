@@ -1,8 +1,9 @@
 # Drift
 
-A 3D mine scan viewer for pinning comments to the rock and resolving them, meant for a team.
-Sharing is not built yet: comments are saved only in your own browser (localStorage), and
-nobody else sees them.
+A 3D mine scan viewer where a team pins comments to the rock and resolves them.
+"Start a room" makes a shared room, and its lead invites others with a link as viewer or reviewer.
+Without a room, comments are saved only in your own browser (localStorage), and nobody else sees
+them.
 This is a personal project. AI tools were used to build it.
 
 ## Scan credit
@@ -28,7 +29,7 @@ Checks: `npm test`, `npm run lint` and `npm run build`. The workflow in
 
 ## Run the API
 
-The web app does not use the API yet. It needs the .NET 10 SDK and a PostgreSQL 16 server.
+The shared rooms need the API. It needs the .NET 10 SDK and a PostgreSQL 16 server.
 
 ```sh
 dotnet run --project api      # http://localhost:5080/health
@@ -39,6 +40,18 @@ Both use the server on `localhost` as the user `postgres` without a password. To
 one, set the environment variable `ConnectionStrings__Drift`, for example
 `Host=localhost;Database=drift;Username=me;Password=...`. The tests make their own databases
 on that server, named `drift_test_...`, and drop them at the end.
+
+To use it in the web app, give its address when you start or build the web app:
+
+```sh
+cd web
+VITE_API_URL=http://localhost:5080 npm run dev   # open http://localhost:5173
+```
+
+Without `VITE_API_URL` there are no rooms, and the rest works as before. It is part of the built
+files, so it is public: never put a secret in it. The API accepts only the page address in its
+`SiteUrl` setting, which is `http://localhost:5173` here, so `127.0.0.1` or another port does not
+work.
 
 Every new room starts with three comments from `api/Rooms/SampleComments.cs`. Their positions are
 on `web/public/sample.ply`, so choose new ones when that file changes. A test checks this.
@@ -79,6 +92,8 @@ secret below exists, nothing is deployed and the workflow still passes.
    - build command `npm ci && npm run build`
    - publish folder `dist` (that is `web/dist`)
    - environment variable `NODE_VERSION` set to `22.22.2`
+   - environment variable `VITE_API_URL` set to the address of the API (see below), without a
+     path. Without it the site has no shared rooms. After a change, build the site again.
    - automatic deploys off, so that only checked commits go out
 2. Copy the site's deploy hook URL.
 3. Save it as a repository secret named `DEPLOY_HOOK_URL`. Never commit it.

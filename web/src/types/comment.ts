@@ -35,7 +35,10 @@ const MESSAGES = {
   empty: 'Write something before you post.',
   long: 'Shorten this to 500 characters or fewer.',
   full: 'This room is full at 100 comments. Ask the lead to delete one.',
+  fullReplies: 'This comment is full at 50 replies.',
   gone: 'This comment was already deleted. The list is up to date.',
+  busy: 'Too many requests. Wait a minute, then try again.',
+  refused: 'You can’t do this with the role you have now.',
 }
 
 /** A refusal by the store. Its message can be shown as it is. */

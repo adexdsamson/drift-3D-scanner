@@ -10,5 +10,6 @@ export default defineConfig({
   },
   // Only the worker uses it, so Vite would find it at the first file, and reload the page.
   optimizeDeps: { include: ['@loaders.gl/las'] },
-  test: { include: ['src/**/*.test.{ts,tsx}'] },
+  // Empty, or a developer's .env file would change what the tests do.
+  test: { include: ['src/**/*.test.{ts,tsx}'], env: { VITE_API_URL: '' } },
 })
