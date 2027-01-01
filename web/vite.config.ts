@@ -8,5 +8,7 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  // Only the worker uses it, so Vite would find it at the first file, and reload the page.
+  optimizeDeps: { include: ['@loaders.gl/las'] },
   test: { include: ['src/**/*.test.{ts,tsx}'] },
 })

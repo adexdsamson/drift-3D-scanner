@@ -23,6 +23,13 @@ npm run dev
 
 Checks: `npm test`, `npm run lint` and `npm run build`.
 
+## Open your own scan
+
+"Open file" reads LAS and LAZ files up to version 1.4 and 500 MB. The file stays on your
+computer. Files with more than 2,000,000 points are thinned. Comments are only for the sample.
+
+The small test files come from `scripts/make_las_fixtures.py` (needs numpy, laspy and lazrs).
+
 ## Prepare a scan
 
 Needs Python 3 with numpy, and pytest for the tests.

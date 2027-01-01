@@ -8,5 +8,7 @@ export type Scan = {
   positions: Float32Array
   colors?: Uint8Array
   count: number
+  /** How many points the file has, if `count` can be fewer. */
+  total?: number
   offset: Vec3
 }

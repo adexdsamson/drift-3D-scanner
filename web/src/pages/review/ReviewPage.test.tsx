@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createMemoryRouter, RouterProvider } from 'react-router'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ViewerLayout } from '@/layouts/ViewerLayout'
+import { openLocalScan, ScanError } from '@/lib/scan/localFile'
+import { createLocalStore } from '@/services/comments/localStore'
+import { useViewer } from '@/store/viewerSlice'
+import type { CameraPose, Scan, Vec3 } from '@/types/scan'
+import { ReviewPage } from './ReviewPage'
+
+const scanOf = (count: number, total = count): Scan => ({
+  positions: new Float32Array([0, 0, 0]),
+  offset: [0, 0, 0],
+  count,
+  total,
+})
+const camera: CameraPose = { position: [1, 1, 1], target: [0, 0, 0] }
+
+let phone = false
+vi.mock('@/lib/scan/load', () => ({ loadScan: async () => scanOf(1) }))
+vi.mock('@/lib/scan/localFile', async (original) => ({
+  ...(await original<object>()),
+  openLocalScan: vi.fn(),
+}))
+vi.mock('@/hooks/useIsPhone', () => ({ useIsPhone: () => phone }))
+// jsdom has no WebGL. This shows what the page passes on.
+vi.mock('@/components/layouts/ScanViewer/ScanView', () => ({
+  ScanView: ({
+    scan,
+    onPick,
+    children,
+  }: {
+    scan: Scan
+    onPick?: (point: Vec3, camera: CameraPose) => void
+    children: React.ReactNode
+  }) => (
+    <div aria-label={`scan of ${scan.count}`}>
+      {onPick && <button onClick={() => onPick([0, 0, 0], camera)}>Pick</button>}
+      {children}
+    </div>
+  ),
+}))
+
+const read = vi.mocked(openLocalScan)
+const clean = useViewer.getState()
+const file = new File(['x'], 'east drift.laz')
+const pins = () => screen.queryAllByRole('button', { name: /^Comment 1, open/ })
+const button = (name: string) => screen.getByRole('button', { name })
+
+beforeEach(async () => {
+  phone = false
+  localStorage.clear()
+  useViewer.setState(clean, true)
+  read.mockReset()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  await createLocalStore().add({ point: [0, 0, 0], camera, text: 'Loose rock' })
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+async function start() {
+  const router = createMemoryRouter([
+    { element: <ViewerLayout />, children: [{ index: true, element: <ReviewPage /> }] },
+  ])
+  const page = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  await waitFor(() => expect(pins()).toHaveLength(1))
+  const user = userEvent.setup()
+  const choose = () => user.upload(screen.getByLabelText('LAS or LAZ file'), file)
+  return { user, choose, unmount: page.unmount }
+}
+
+it('shows a local file for viewing only, without the comments of the sample', async () => {
+  const { user, choose } = await start()
+  await user.click(button('Pick'))
+  read.mockResolvedValue(scanOf(7))
+  await choose()
+
+  expect(await screen.findByLabelText('scan of 7')).toBeTruthy()
+  expect(screen.getByText('east drift.laz')).toBeTruthy()
+  expect(screen.queryByText(/Synthetic sample/)).toBeNull()
+  expect(pins()).toHaveLength(0)
+  expect(screen.queryByRole('button', { name: 'Pick' })).toBeNull()
+  expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Comments/ })).toBeNull()
+
+  await user.click(button('Back to the sample'))
+  expect(screen.getByLabelText('scan of 1')).toBeTruthy()
+  expect(pins()).toHaveLength(1)
+  expect(screen.getByRole('complementary', { name: 'Comments' })).toBeTruthy()
+  expect(useViewer.getState().draft).toBeNull()
+  expect(document.activeElement).toBe(button('Open file'))
+})
+
+it('says how many points of a big file it shows', async () => {
+  const { choose } = await start()
+  read.mockResolvedValue(scanOf(2_000_000, 8_400_000))
+  await choose()
+  expect(await screen.findByText('Showing 2,000,000 of 8,400,000 points.')).toBeTruthy()
+})
+
+it('says what is wrong with a file and keeps the scan that was there', async () => {
+  const { user, choose } = await start()
+  await user.click(button('Pick'))
+  read.mockRejectedValue(new ScanError('This isn’t a LAS or LAZ file. Choose another.'))
+  await choose()
+  expect((await screen.findByText(/This isn’t a LAS/)).getAttribute('role')).toBe('alert')
+  expect(screen.getByLabelText('scan of 1')).toBeTruthy()
+  expect(useViewer.getState().draft).not.toBeNull()
+
+  read.mockResolvedValue(scanOf(7))
+  await choose()
+  expect(await screen.findByLabelText('scan of 7')).toBeTruthy()
+  expect(screen.queryByText(/This isn’t a LAS/)).toBeNull()
+})
+
+it('can stop reading a file', async () => {
+  const { user, choose } = await start()
+  let finish!: (scan: Scan) => void
+  read.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+  await choose()
+  expect(await screen.findByText('Reading east drift.laz.')).toBeTruthy()
+  await user.click(button('Cancel'))
+  expect(read.mock.calls[0][1]?.aborted).toBe(true)
+  await act(async () => finish(scanOf(7)))
+  expect(screen.getByLabelText('scan of 1')).toBeTruthy()
+  expect(screen.queryByText('Reading east drift.laz.')).toBeNull()
+  expect(button('Open file')).toBeTruthy()
+})
+
+it('has no comments over a local file on a phone, and a way back', async () => {
+  phone = true
+  const { user } = await start()
+  expect(screen.queryByRole('button', { name: 'Open file' })).toBeNull()
+  act(() => useViewer.getState().openLocal({ name: 'a.las', scan: scanOf(7) }))
+  expect(pins()).toHaveLength(0)
+  expect(screen.queryByRole('button', { name: /^Comments/ })).toBeNull()
+  await user.click(button('Back to the sample'))
+  expect(pins()).toHaveLength(1)
+})
+
+it('does not fly to an old comment when the page opens again', async () => {
+  const { unmount } = await start()
+  act(() => useViewer.getState().focusOn(camera))
+  unmount()
+  expect(useViewer.getState().focus).toBeNull()
+})

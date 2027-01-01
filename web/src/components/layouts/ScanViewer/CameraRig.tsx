@@ -6,12 +6,14 @@ import { Matrix4, PerspectiveCamera } from 'three'
 import { prefersReducedMotion } from '@/lib/motion'
 import {
   homePose,
+  nearPlane,
   orbitBy,
   startFlight,
   startSpin,
   stepFlight,
   stepSpin,
   zoomBy,
+  zoomLimits,
   type Flight,
   type Spin,
 } from '@/lib/scan/camera'
@@ -67,15 +69,13 @@ export function CameraRig({ scan, element, insetRight, insetBottom, ref }: Props
 
   const half = useMemo(() => halfSize(scan), [scan])
   const radius = Math.hypot(...half) || 1
-  const near = radius * 0.02
-  const far = radius * 8
+  const [near, far] = zoomLimits(radius)
 
   // Move the picture's centre so that a panel does not hide what was picked.
   useLayoutEffect(() => {
     insets.current = { right: insetRight, bottom: insetBottom }
     const camera = get().camera as PerspectiveCamera
     const { width, height } = size
-    camera.near = radius / 1000
     camera.far = radius * 20
     camera.setViewOffset(width, height, insetRight / 2, insetBottom / 2, width, height)
     invalidate()
@@ -163,6 +163,14 @@ export function CameraRig({ scan, element, insetRight, insetBottom, ref }: Props
     if (next.done) motion.current = null
     else motion.current = 'left' in next ? { flight: next } : { spin: next }
     place(next.pose)
+  })
+
+  // After the camera has moved, and before the marks use it.
+  useFrame(({ camera }) => {
+    const near = nearPlane(controls.current!.getDistance())
+    if ((camera as PerspectiveCamera).near === near) return
+    ;(camera as PerspectiveCamera).near = near
+    camera.updateProjectionMatrix()
   })
 
   return (
