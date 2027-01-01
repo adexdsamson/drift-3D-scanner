@@ -6,7 +6,7 @@ from prepare_sample import main
 
 XYZ = [("x", "<f8"), ("y", "<f8"), ("z", "<f8")]
 RGB = [("red", "u1"), ("green", "u1"), ("blue", "u1")]
-PLY_NAMES = {"<f8": "double", "<f4": "float", "u1": "uchar"}
+PLY_NAMES = {"<f8": "double", "<f4": "float", "u1": "uchar", "<u2": "ushort"}
 
 
 def cloud(n, fields):
@@ -137,3 +137,31 @@ def test_truncated_file_is_refused(tmp_path, fmt):
     with pytest.raises(SystemExit, match="ends early|unreadable"):
         main([str(src), str(tmp_path / "out.ply")])
     assert not (tmp_path / "out.ply").exists()
+
+
+@pytest.mark.parametrize("fmt", ["ascii", "binary_little_endian"])
+@pytest.mark.parametrize(
+    ("kind", "values", "expected"),
+    [
+        ("<u2", [0, 32896, 65535], [0, 128, 255]),
+        ("<u2", [0, 100, 255], [0, 100, 255]),  # 8-bit values in a 16-bit field
+        ("<f4", [0, 0.5, 1], [0, 128, 255]),
+    ],
+)
+def test_other_colour_types_become_bytes(tmp_path, fmt, kind, values, expected):
+    src = tmp_path / "in.ply"
+    fields = XYZ + [(name, kind) for name in ("red", "green", "blue")]
+    points = np.zeros(3, dtype=fields)
+    points["x"], points["red"] = [1, 2, 3], values
+    write_ply(src, points, fields, fmt)
+    out = run(src, tmp_path / "out.ply")
+    assert out.dtype["red"] == "u1"
+    assert out["red"].tolist() == expected
+
+
+@pytest.mark.parametrize("line", ["format", "element", "element vertex", "element vertex many", "property", "property double"])
+def test_damaged_header_line_is_refused(tmp_path, line):
+    src = tmp_path / "in.ply"
+    src.write_bytes(f"ply\nformat ascii 1.0\nelement vertex 1\n{line}\nend_header\n1 2 3\n".encode())
+    with pytest.raises(SystemExit, match="header"):
+        main([str(src), str(tmp_path / "out.ply")])

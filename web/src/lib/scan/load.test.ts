@@ -1,5 +1,5 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { loadScan } from './load'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { loadScan, StalledError } from './load'
 
 type Point = [number, number, number]
 
@@ -62,6 +62,30 @@ it('reads ascii with Windows line endings and ignores the faces', async () => {
   expect(fileX(scan, 1)).toBeCloseTo(600010.004, 4)
 })
 
+it.each([
+  ['16-bit', 'ushort', [0, 32896, 65535]],
+  ['8-bit values in a 16-bit field', 'ushort', [0, 128, 255]],
+  ['0 to 1', 'float', [0, 0.5, 1]],
+])('turns %s colour into bytes', async (_, type, [low, half, high]) => {
+  const rgb = ['red', 'green', 'blue'].map((name) => `${type} ${name}`)
+  serve(header('ascii', 2, [...XYZ, ...rgb]), `1 2 3 ${low} ${half} ${high}\n4 5 6 0 0 0\n`)
+  expect([...(await loadScan('/scan.ply')).colors!]).toEqual([0, 128, 255, 0, 0, 0])
+
+  const size = type === 'ushort' ? 2 : 4
+  const body = new DataView(new ArrayBuffer(24 + 3 * size))
+  ;[low, half, high].forEach((v, c) =>
+    size === 2 ? body.setUint16(24 + c * 2, v, true) : body.setFloat32(24 + c * 4, v, true),
+  )
+  serve(header('binary_little_endian', 1, [...XYZ, ...rgb]), body)
+  expect([...(await loadScan('/scan.ply')).colors!]).toEqual([0, 128, 255])
+})
+
+it('keeps the other colours when one is infinite or missing', async () => {
+  const rgb = ['float red', 'float green', 'float blue']
+  serve(header('ascii', 2, [...XYZ, ...rgb]), '1 2 3 Infinity NaN 0.5\n4 5 6 0 1 -Infinity\n')
+  expect([...(await loadScan('/scan.ply')).colors!]).toEqual([0, 0, 128, 0, 255, 0])
+})
+
 it('drops points with bad coordinates, and their colours', async () => {
   const rows = ['nan 2 3 9 9 9', '1 2 3 10 11 12', '4 oops 6 9 9 9', '7 8 inf 9 9 9', '5 6 7 20 21 22']
   serve(header('ascii', 5, [...XYZ, ...RGB]), rows.join('\n'))
@@ -95,4 +119,63 @@ it.each([
 it('reports a failed download', async () => {
   vi.stubGlobal('fetch', async () => new Response('', { status: 404 }))
   await expect(loadScan('/scan.ply')).rejects.toThrow('404')
+})
+
+/** A download that the test feeds. Like the real one, it fails when it is aborted. */
+function slowDownload(headers: Record<string, string> = {}) {
+  let body!: ReadableStreamDefaultController<Uint8Array>
+  const stream = new ReadableStream<Uint8Array>({ start: (controller) => void (body = controller) })
+  vi.stubGlobal('fetch', async (_: string, { signal }: RequestInit) => {
+    signal!.addEventListener('abort', () => body.error(signal!.reason))
+    return new Response(stream, { headers })
+  })
+  return { send: (bytes: Uint8Array) => body.enqueue(bytes), end: () => body.close() }
+}
+
+const FILE = new TextEncoder().encode(header('ascii', 1, XYZ) + '1 2 3\n')
+
+it.each([
+  ['the length of the file', { 'content-length': String(FILE.length) }, FILE.length],
+  ['the known size without a length', {}, 999],
+  ['the known size when it is compressed', { 'content-length': '5', 'content-encoding': 'br' }, 999],
+])('reports progress against %s', async (_, headers: Record<string, string>, total) => {
+  const download = slowDownload(headers)
+  const onProgress = vi.fn()
+  const scan = loadScan('/scan.ply', { size: 999, onProgress })
+  download.send(FILE.slice(0, 10))
+  download.send(FILE.slice(10))
+  download.end()
+  expect((await scan).count).toBe(1)
+  expect(onProgress.mock.calls).toEqual([[10, total], [FILE.length, total]])
+})
+
+describe('a slow download', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  it('may take long, but stops after 30 seconds without data', async () => {
+    const download = slowDownload()
+    const failed = vi.fn()
+    loadScan('/scan.ply').catch(failed)
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(25_000)
+      download.send(FILE.slice(i, i + 1))
+    }
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(failed).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(failed.mock.calls[0][0]).toBeInstanceOf(StalledError)
+  })
+
+  it('stops when the server never answers', async () => {
+    vi.stubGlobal(
+      'fetch',
+      (_: string, { signal }: RequestInit) =>
+        new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason))),
+    )
+    const failed = vi.fn()
+    loadScan('/scan.ply').catch(failed)
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(failed.mock.calls[0][0]).toBeInstanceOf(StalledError)
+  })
 })

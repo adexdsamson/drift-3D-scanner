@@ -16,11 +16,9 @@ import { Toaster } from '@/hooks/useToaster'
 import { useAccess } from '@/services/comments/access'
 import { CommentsProvider } from '@/services/comments/CommentsProvider'
 import { useComments } from '@/services/comments/hooks'
-import { useLocalFile, useScan } from '@/services/scan'
+import { useLocalFile, useSample } from '@/services/scan'
 import { useViewer } from '@/store/viewerSlice'
 import type { Scan } from '@/types/scan'
-
-const SAMPLE_URL = `${import.meta.env.BASE_URL}sample.ply`
 
 function Review({ sample }: { sample: Scan }) {
   const view = useRef<ScanViewHandle>(null)
@@ -76,10 +74,10 @@ function Review({ sample }: { sample: Scan }) {
           )}
         </ScanView>
       </ScanBoundary>
-      <div className="pointer-events-none absolute top-20 left-3 grid max-w-[calc(100%-1.5rem)] justify-items-start gap-2 *:pointer-events-auto">
+      <div className="pointer-events-none absolute top-23 left-3 grid max-w-[calc(100%-1.5rem)] justify-items-start gap-2 *:pointer-events-auto">
         <output className="material rounded-md px-3.5 py-2 text-[13px] tabular-nums empty:hidden">
           {draftPoint &&
-            `E ${draftPoint[0].toFixed(2)}, N ${draftPoint[1].toFixed(2)}, height ${draftPoint[2].toFixed(2)} m`}
+            `x ${draftPoint[0].toFixed(2)}, y ${draftPoint[1].toFixed(2)}, height ${draftPoint[2].toFixed(2)} m`}
         </output>
         {!local && <RoomStatus />}
       </div>
@@ -108,7 +106,7 @@ function Review({ sample }: { sample: Scan }) {
 }
 
 export function ReviewPage() {
-  const scan = useScan(SAMPLE_URL)
+  const { scan, loaded } = useSample()
   useAuthentication() // now, so that the server wakes while the scan loads
 
   if (scan.data)
@@ -125,7 +123,15 @@ export function ReviewPage() {
           <Button onClick={() => scan.refetch()}>Try again</Button>
         </>
       ) : (
-        <p role="status">Loading the scan.</p>
+        <>
+          {/* Apart, or a screen reader would say each new number. */}
+          <p role="status" className="sr-only">
+            Loading the scan.
+          </p>
+          <p aria-hidden="true" className="tabular-nums">
+            {loaded ? `Loading the scan, ${loaded.done} of ${loaded.total} MB` : 'Loading the scan'}
+          </p>
+        </>
       )}
     </main>
   )

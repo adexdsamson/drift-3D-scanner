@@ -2,14 +2,24 @@ import { Color, SRGBColorSpace } from 'three'
 
 const STEPS = 1024
 
+/** Enough heights to find the range. Sorting all of them takes much longer. */
+const SAMPLES = 100_000
+/** The share of points left out at each end. */
+const OUTLIERS = 0.01
+
+/**
+ * The heights that get the end colours. Without the highest and lowest 1% of the points, or
+ * a shaft or a stray point would leave only a few colours for the tunnel.
+ */
 export function heightRange(positions: Float32Array): [number, number] {
-  let low = Infinity
-  let high = -Infinity
-  for (let i = 2; i < positions.length; i += 3) {
-    if (positions[i] < low) low = positions[i]
-    if (positions[i] > high) high = positions[i]
+  const count = positions.length / 3
+  const heights = new Float32Array(Math.min(count, SAMPLES))
+  for (let i = 0; i < heights.length; i++) {
+    heights[i] = positions[Math.floor((i * count) / heights.length) * 3 + 2]
   }
-  return [low, high]
+  heights.sort()
+  const cut = Math.floor(heights.length * OUTLIERS)
+  return [heights[cut], heights[heights.length - 1 - cut]]
 }
 
 /** Blend in sRGB, as a CSS gradient does, then store linear values, as three expects. */

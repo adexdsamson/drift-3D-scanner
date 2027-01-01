@@ -19,7 +19,7 @@ const all = [rock, seepage, rubble]
 const VECTORS: Record<string, number[]> = {
   'water leaking': [1, 0],
   [rock.text]: [0, 9],
-  [seepage.text]: [2, 0.2],
+  [`${seepage.text} (water leak)`]: [2, 0.2],
   [rubble.text]: [1, 8],
   'Water under it': [5, 2],
 }
@@ -49,4 +49,68 @@ it('keeps the order of comments that are equally close', async () => {
 
 it('passes on that the model failed', async () => {
   await expect(rank('x', all, () => Promise.reject(new Error('offline')))).rejects.toThrow('offline')
+})
+
+/** What `embed` is given for these comments. */
+async function embedded(query: string, comments: Comment[]) {
+  let given: string[] = []
+  await rank(query, comments, async (texts) => {
+    given = texts
+    return texts.map(() => [1])
+  })
+  return given
+}
+
+it('gives the model plain words after mine terms in comments and replies, not in the query', async () => {
+  const wet = comment(1, 'Seepage on the east wall', 'SPALLING near the sump')
+  const before = structuredClone(wet)
+  expect(await embedded('seepage', [wet])).toEqual([
+    'seepage',
+    'Seepage on the east wall (water leak)',
+    'SPALLING near the sump (rock breaking off in flakes, drainage pit)',
+  ])
+  expect(wet).toEqual(before)
+})
+
+it.each([
+  ['seeping', 'water leak'],
+  ['spalled', 'rock breaking off in flakes'],
+  ['Shotcrete', 'sprayed concrete'],
+  ['rockbolt', 'steel anchor bolt'],
+  ['rockbolts', 'steel anchor bolt'],
+  ['rock bolt', 'steel anchor bolt'],
+  ['rock bolts', 'steel anchor bolt'],
+  ['rockfall', 'rock collapse'],
+  ['rockfalls', 'rock collapse'],
+  ['rock fall', 'rock collapse'],
+  ['rock falls', 'rock collapse'],
+  ['floor heave', 'floor bulging upwards'],
+  ['misfire', 'unexploded blast'],
+  ['misfired', 'unexploded blast'],
+  ['misfires', 'unexploded blast'],
+  ['methane', 'explosive gas'],
+  ['crosscut', 'connecting tunnel'],
+  ['drift', 'tunnel'],
+  ['haulage road', 'truck road'],
+  ['ventilation', 'fresh air supply'],
+])('knows the mine term "%s"', async (term, plain) => {
+  const text = `Check the ${term}.`
+  expect((await embedded('x', [comment(1, text)]))[1]).toBe(`${text} (${plain})`)
+})
+
+it('matches whole words only', async () => {
+  const text = 'A drifting sumpter saw adrift methanes and sumps'
+  expect((await embedded('x', [comment(1, text)]))[1]).toBe(text)
+})
+
+it('adds the plain words once, however often the term is there', async () => {
+  const text = 'Seepage, more seepage, still seeping'
+  expect((await embedded('x', [comment(1, text)]))[1]).toBe(`${text} (water leak)`)
+  expect((await embedded('x', [comment(1, text)]))[1]).toBe(`${text} (water leak)`)
+})
+
+it('does not use the mine terms to match words', async () => {
+  const wet = comment(1, 'Seepage on the east wall')
+  expect(await rank('water', [wet])).toEqual([])
+  expect(await rank('leak', [wet])).toEqual([])
 })

@@ -21,7 +21,8 @@ const spot = {
 const ROCK = 'Loose rock in the roof'
 const SEEPAGE = 'Seepage on the east wall'
 const WATER = 'Water on the floor'
-const CLOSENESS: Record<string, number> = { [ROCK]: 0, [WATER]: 1, [SEEPAGE]: 2 }
+/** By the text the model is given. */
+const CLOSENESS: Record<string, number> = { [ROCK]: 0, [WATER]: 1, [`${SEEPAGE} (water leak)`]: 2 }
 /** Everything that is not a comment is the query. */
 const fakeEmbed = async (texts: string[]) => texts.map((text) => [CLOSENESS[text] ?? 9, 1])
 

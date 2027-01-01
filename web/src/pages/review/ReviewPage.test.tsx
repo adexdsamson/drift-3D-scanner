@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { stat } from 'node:fs/promises'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ViewerLayout } from '@/layouts/ViewerLayout'
+import { loadScan, StalledError } from '@/lib/scan/load'
 import { openLocalScan, ScanError } from '@/lib/scan/localFile'
 import { createLocalStore } from '@/services/comments/localStore'
 import { useViewer } from '@/store/viewerSlice'
 import type { CameraPose, Scan, Vec3 } from '@/types/scan'
+import { SAMPLE_BYTES } from '@/services/scan'
 import { ReviewPage } from './ReviewPage'
 
 const scanOf = (count: number, total = count): Scan => ({
@@ -22,7 +25,10 @@ const camera: CameraPose = { position: [1, 1, 1], target: [0, 0, 0] }
 let phone = false
 /** Scans with this many points can't be drawn. */
 let broken = 0
-vi.mock('@/lib/scan/load', () => ({ loadScan: async () => scanOf(1) }))
+vi.mock('@/lib/scan/load', async (original) => ({
+  ...(await original<object>()),
+  loadScan: vi.fn(async () => scanOf(1)),
+}))
 vi.mock('@/lib/scan/localFile', async (original) => ({
   ...(await original<object>()),
   openLocalScan: vi.fn(),
@@ -96,6 +102,35 @@ async function start() {
   return { user, choose, unmount: page.unmount }
 }
 
+it('shows how much of the sample is there, and announces only that it loads', async () => {
+  vi.mocked(loadScan).mockImplementationOnce((_, options) => {
+    options!.onProgress!(8_400_000, 24_999_996)
+    return new Promise(() => {})
+  })
+  renderPage()
+  expect((await screen.findByText('Loading the scan, 8 of 25 MB')).ariaHidden).toBe('true')
+  expect(screen.getByText('Loading the scan.').getAttribute('role')).toBe('status')
+})
+
+it('offers to try again at once when the download stops', async () => {
+  const user = userEvent.setup()
+  vi.mocked(loadScan).mockRejectedValueOnce(new StalledError())
+  renderPage()
+  expect((await screen.findByRole('alert')).textContent).toContain('The download stopped.')
+  await user.click(button('Try again'))
+  await waitFor(() => expect(pins()).toHaveLength(1))
+})
+
+it('knows the size of the sample', async () => {
+  expect((await stat('public/sample.ply')).size).toBe(SAMPLE_BYTES)
+})
+
+it('gives the place of a new comment as x and y, as nobody knows where north is', async () => {
+  const { user } = await start()
+  await user.click(button('Pick'))
+  expect(screen.getByText('x 0.00, y 0.00, height 0.00 m')).toBeTruthy()
+})
+
 it('shows a local file for viewing only, without the comments of the sample', async () => {
   const { user, choose } = await start()
   await user.click(button('Pick'))
@@ -104,13 +139,16 @@ it('shows a local file for viewing only, without the comments of the sample', as
 
   expect(await screen.findByLabelText('scan of 7')).toBeTruthy()
   expect(screen.getByText('east drift.laz')).toBeTruthy()
-  expect(screen.queryByText(/Synthetic sample/)).toBeNull()
+  expect(screen.queryByRole('link', { name: 'CC BY 4.0' })).toBeNull()
   expect(pins()).toHaveLength(0)
   expect(screen.queryByRole('button', { name: 'Pick' })).toBeNull()
   expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull()
   expect(screen.queryByRole('button', { name: /^Comments/ })).toBeNull()
 
   await user.click(button('Back to the sample'))
+  const credit = screen.getByRole('link', { name: 'UWB Measurements and 3D Model of a Mine Tunnel' })
+  expect(credit.getAttribute('href')).toBe('https://zenodo.org/records/18835599')
+  expect(screen.getByRole('link', { name: 'CC BY 4.0' })).toBeTruthy()
   expect(screen.getByLabelText('scan of 1')).toBeTruthy()
   expect(pins()).toHaveLength(1)
   expect(screen.getByRole('complementary', { name: 'Comments' })).toBeTruthy()

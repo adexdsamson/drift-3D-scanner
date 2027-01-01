@@ -16,6 +16,28 @@ function LocalDetails({ name, scan: { count, total = count } }: LocalScan) {
   )
 }
 
+const LINK = 'underline underline-offset-2 hover:text-foreground'
+
+/** The licence of the sample asks for this credit, and to say that it was changed. */
+function SampleCredit() {
+  return (
+    <p>
+      <a className={LINK} href="https://zenodo.org/records/18835599" target="_blank" rel="noreferrer">
+        UWB Measurements and 3D Model of a Mine Tunnel
+      </a>
+      , thinned,{' '}
+      <a
+        className={LINK}
+        href="https://creativecommons.org/licenses/by/4.0/"
+        target="_blank"
+        rel="noreferrer"
+      >
+        CC BY 4.0
+      </a>
+    </p>
+  )
+}
+
 /** The scan fills the window. Controls float at its edges. Clipped, because hidden can still scroll. */
 export function ViewerLayout() {
   const local = useViewer((state) => state.local)
@@ -34,7 +56,7 @@ export function ViewerLayout() {
           )}
         </div>
         <div role="status" className="text-xs text-muted-foreground">
-          {local ? <LocalDetails {...local} /> : <p>Synthetic sample tunnel, not a real scan</p>}
+          {local ? <LocalDetails {...local} /> : <SampleCredit />}
         </div>
       </header>
     </div>
