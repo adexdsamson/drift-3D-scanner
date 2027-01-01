@@ -1,6 +1,8 @@
 # Drift
 
-A 3D mine scan viewer where a team pins comments to the rock and resolves them.
+A 3D mine scan viewer for pinning comments to the rock and resolving them, meant for a team.
+Sharing is not built yet: comments are saved only in your own browser (localStorage), and
+nobody else sees them.
 This is a personal project. AI tools were used to build it.
 
 ## Scan credit
@@ -13,7 +15,7 @@ The demo is built for "UWB Measurements and 3D Model of a Mine Tunnel",
 
 ## Run it
 
-Needs Node 22.22 or later (the tests need 22.22.2).
+Needs Node 22.22 or later (the tests need 22.22.2+, 24.15+ or 26+).
 
 ```sh
 cd web
@@ -49,10 +51,12 @@ secret below exists, nothing is deployed and the workflow still passes.
    - root folder `web`
    - build command `npm ci && npm run build`
    - publish folder `dist` (that is `web/dist`)
-   - environment variable `NODE_VERSION` set to `22.22.0`
+   - environment variable `NODE_VERSION` set to `22.22.2`
    - automatic deploys off, so that only checked commits go out
 2. Copy the site's deploy hook URL.
 3. Save it as a repository secret named `DEPLOY_HOOK_URL`. Never commit it.
 
 The workflow adds `&ref=<commit>` to the URL, so the host must give a hook URL that already
 has a query string and accepts `ref`.
+A green deploy step only means that the host accepted the request. Check on the host that the
+build finished.

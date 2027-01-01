@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces an older run, except on main, where a deploy request may be in flight.
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -48,14 +53,13 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions: {}
-    concurrency: deploy-web
     env:
       # A job-level `if` cannot read secrets, so the steps test this instead.
       DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
     steps:
       - name: Ask the host to deploy this commit
         if: env.DEPLOY_HOOK_URL != ''
-        run: curl --fail --silent --show-error --output /dev/null --request POST "${DEPLOY_HOOK_URL}&ref=${GITHUB_SHA}"
+        run: curl --max-time 30 --fail --silent --show-error --output /dev/null --request POST "${DEPLOY_HOOK_URL}&ref=${GITHUB_SHA}"
       - name: No deploy hook set
         if: env.DEPLOY_HOOK_URL == ''
         run: echo "DEPLOY_HOOK_URL is not set, so nothing was deployed."
