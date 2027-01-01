@@ -617,6 +617,41 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
         Assert.Equal(ids.Reverse(), (await History(token)).Select(h => h.Id));
     }
 
+    [Theory]
+    [InlineData("add", 1)]
+    [InlineData("edit and resolve", 2)]
+    [InlineData("reply", 1)]
+    [InlineData("delete", 1)]
+    public async Task History_keeps_the_newest_500_of_a_room(string change, int added)
+    {
+        var token = (await client.CreateRoom()).Token;
+        var other = (await client.CreateRoom()).Token;
+        var comment = (await List(token))[0];
+        await AddOldHistory(token, 500);
+        await AddOldHistory(other, 501);
+
+        if (change == "add") await Add(token, "Hi");
+        else if (change == "edit and resolve") await Patch(token, comment.Id, new { text = "Changed", status = "resolved" });
+        else if (change == "reply") await Reply(token, comment.Id);
+        else await client.Send(HttpMethod.Delete, $"/api/comments/{comment.Id}", token);
+
+        await using var db = api.OpenDb();
+        var left = await db.AuditEntries.Where(a => a.RoomId == RoomId(token)).OrderBy(a => a.At).ToListAsync(cancel);
+        Assert.Equal(500, left.Count);
+        Assert.Equal($"Guest {added + 1}", left[0].GuestName); // The oldest went first.
+        Assert.All(left[^added..], a => Assert.NotEqual("old", a.Action));
+        Assert.Equal(501, await db.AuditEntries.CountAsync(a => a.RoomId == RoomId(other), cancel));
+    }
+
+    private async Task AddOldHistory(string token, int count)
+    {
+        var start = DateTimeOffset.UtcNow.AddDays(-1);
+        await using var db = api.OpenDb();
+        for (var i = 1; i <= count; i++)
+            db.AuditEntries.Add(new AuditEntry { RoomId = RoomId(token), GuestName = $"Guest {i}", Action = "old", At = start.AddSeconds(i) });
+        await db.SaveChangesAsync(cancel);
+    }
+
     private static object NewComment(string text = "Loose rock") => new { text, point = Point, camera = Camera };
 
     /// <summary>Sends this text as it is, also when it is not what C# would write.</summary>

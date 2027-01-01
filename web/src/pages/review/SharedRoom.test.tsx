@@ -210,8 +210,12 @@ it('shows the comments of this browser until a room is started', async () => {
 
 it.each([
   [{ detail: 'No new rooms left today.' }, 'No new rooms left today. Try again tomorrow.'],
+  [
+    { detail: 'Ten already.', reason: 'address' },
+    'This network has started 10 rooms today, which is the most. Try again tomorrow.',
+  ],
   [undefined, 'Too many requests. Wait a minute, then try again.'],
-])('tells the two limits apart: %s', async (data, words) => {
+])('tells the limits apart: %s', async (data, words) => {
   room.first = ({ url }) => (url === '/api/rooms' ? [429, data] : null)
   const user = open()
   const start = await screen.findByRole<HTMLButtonElement>('button', { name: 'Start a room' })

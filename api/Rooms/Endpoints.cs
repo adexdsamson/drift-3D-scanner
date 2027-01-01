@@ -1,7 +1,10 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Drift.Api.Auth;
 using Drift.Api.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Drift.Api.Rooms;
 
@@ -19,6 +22,9 @@ public record InviteResponse(string Code);
 public static class RoomEndpoints
 {
     private const int RoomsPerDay = 200;
+
+    /// <summary>So that one person cannot take all of a day's rooms.</summary>
+    private const int RoomsPerDayAndAddress = 10;
 
     // Many more than one review needs. They stop a person with a link from filling the database.
     private const int GuestsPerRoom = 100;
@@ -38,21 +44,25 @@ public static class RoomEndpoints
             .RequireAuthorization(policy => policy.RequireRole(nameof(Role.Lead)));
     }
 
-    private static async Task<IResult> CreateRoom(AppDb db, Tokens tokens, TimeProvider clock, CancellationToken cancel)
+    private static async Task<IResult> CreateRoom(
+        HttpContext context, AppDb db, Tokens tokens, SymmetricSecurityKey key, TimeProvider clock, CancellationToken cancel)
     {
         var now = clock.GetUtcNow();
         var today = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero); // Midnight UTC.
 
-        // On a full day, refuse before the lock below, so that a flood of requests does not queue for it.
-        if (await IsFull()) return NoRoomsLeft();
+        var creator = CreatorHash(RequestLimit.ClientKey(context.Connection.RemoteIpAddress), today, key);
+
+        // Refuse before the lock below where possible, so that a flood of requests does not queue for it.
+        if (await Refusal() is { } early) return early;
 
         // One at a time until the commit, or two requests could both count 199 rooms and both add one.
+        // Both limits count the rooms that exist, so a request that fails or is refused uses up nothing.
         await using var transaction = await db.Database.BeginTransactionAsync(cancel);
         await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({CreateRoomLock})", cancel);
 
-        if (await IsFull()) return NoRoomsLeft();
+        if (await Refusal() is { } refusal) return refusal;
 
-        var room = new Room { Id = Guid.NewGuid(), CreatedAt = now, LastActiveAt = now };
+        var room = new Room { Id = Guid.NewGuid(), CreatedAt = now, LastActiveAt = now, CreatorHash = creator };
         var (lead, guestKey) = NewGuest(room.Id, Role.Lead);
 
         // Nobody gets the sample author's key, so nobody can sign in as them.
@@ -68,11 +78,29 @@ public static class RoomEndpoints
 
         return Results.Ok(new JoinResponse(guestKey, TokenFor(lead, lead.Role, tokens), lead.Role));
 
-        async Task<bool> IsFull() => await db.Rooms.CountAsync(r => r.CreatedAt >= today, cancel) >= RoomsPerDay;
-
-        static IResult NoRoomsLeft() => Results.Problem(
-            "No new rooms left today. Try again tomorrow.", statusCode: StatusCodes.Status429TooManyRequests);
+        async Task<IResult?> Refusal()
+        {
+            var roomsToday = db.Rooms.Where(r => r.CreatedAt >= today);
+            if (await roomsToday.CountAsync(cancel) >= RoomsPerDay)
+                return Results.Problem(
+                    "No new rooms left today. Try again tomorrow.", statusCode: StatusCodes.Status429TooManyRequests);
+            if (await roomsToday.CountAsync(r => r.CreatorHash == creator, cancel) >= RoomsPerDayAndAddress)
+                return Results.Problem(
+                    "This address has started 10 rooms today. Try again tomorrow.",
+                    statusCode: StatusCodes.Status429TooManyRequests,
+                    // The web app tells the two limits apart by this.
+                    extensions: new Dictionary<string, object?> { ["reason"] = "address" });
+            return null;
+        }
     }
+
+    /// <summary>
+    /// Stands for one client on one day. Without the key nobody can find the address by trying them all,
+    /// and the day in it means that the same client looks like another one tomorrow.
+    /// </summary>
+    private static string CreatorHash(string clientKey, DateTimeOffset day, SymmetricSecurityKey key) =>
+        Convert.ToHexString(HMACSHA256.HashData(
+            key.Key, Encoding.UTF8.GetBytes($"room creator {day:yyyy-MM-dd} {clientKey}")));
 
     private static async Task<IResult> JoinRoom(
         JoinRequest request, AppDb db, Tokens tokens, TimeProvider clock, CancellationToken cancel)

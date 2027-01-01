@@ -71,6 +71,20 @@ dotnet ef migrations add NameOfTheChange --project api
 
 Rooms close after 7 days without activity. The API deletes them when it starts and once a day.
 
+Limits, to keep a public demo small:
+
+| What | Most |
+|---|---|
+| Requests from one address | 60 a minute |
+| New rooms from one address | 10 a day (UTC) |
+| New rooms from everybody | 200 a day (UTC) |
+| Guests and invites in a room | 100 of each |
+| Comments in a room, replies to a comment | 100, 50 |
+| History of a room | the newest 500 lines are kept, and the app shows 100 |
+
+An IPv6 network (/64) counts as one address. For the limit on new rooms, each room has a hash of
+the address that started it, made with `TokenKey` and the date. The address itself is not stored.
+
 ## Test it in a browser
 
 `web/cypress/e2e/shared-review.cy.ts` plays a lead, a reviewer and a viewer in one room. It needs
@@ -81,8 +95,9 @@ cd web
 npm run e2e
 ```
 
-It makes one new room in the API's database each time. If you run it again at once, it can reach
-the limit of 60 requests a minute, so wait a minute first.
+It makes one new room in the API's database each time, so it can run 10 times a day against one
+API. If you start the API again without a `TokenKey`, as above, it counts from 0. If you run the
+test again at once, it can reach the limit of 60 requests a minute, so wait a minute first.
 
 The workflow in `.github/workflows/api.yml` runs `dotnet test` and this test on every push and
 pull request, with its own PostgreSQL, the built web app and the API in production mode.
