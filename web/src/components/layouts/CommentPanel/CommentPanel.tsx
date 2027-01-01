@@ -27,6 +27,8 @@ export const PANEL_INSET = 372
 
 const REFUSED = new CommentError('refused').message
 
+const roomNow = () => useAuth.getState().session?.roomId
+
 const isGone = (error: unknown): error is CommentError =>
   error instanceof CommentError && error.reason === 'gone'
 
@@ -83,16 +85,19 @@ export function CommentPanel({
   }
 
   async function deleteComment({ id, number }: Comment) {
+    const room = roomNow()
     try {
       await change(remove.mutateAsync(id), `Comment ${number} deleted`)
     } catch (error) {
       if (!isGone(error)) throw error
-      toast(error.message)
+      // Or the room has closed, which has its own notice.
+      if (roomNow() === room) toast(error.message)
     }
   }
 
   async function toggle({ id, number, status }: Comment) {
     const next = status === 'open' ? 'resolved' : 'open'
+    const room = roomNow()
     try {
       await change(
         update.mutateAsync({ id, status: next }),
@@ -100,7 +105,7 @@ export function CommentPanel({
       )
     } catch (error) {
       // The row is gone, so it can't say this itself. An open form stays, and does.
-      if (isGone(error)) toast(error.message)
+      if (isGone(error) && roomNow() === room) toast(error.message)
       throw error
     }
   }
@@ -255,7 +260,9 @@ export function CommentPanel({
                   : access.add
                     ? 'Click a spot on the scan to pin a comment.'
                     : 'You can look around and read comments. To add one, ask the lead for a reviewer link.'}
-                {!shared && apiUrl() && ' Comments stay in this browser until you start a room.'}
+                {!shared &&
+                  apiUrl() &&
+                  ' These comments stay in this browser. A room starts with its own.'}
               </p>
             )}
           </div>

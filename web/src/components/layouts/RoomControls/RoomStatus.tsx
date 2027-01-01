@@ -2,9 +2,12 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useAuthentication } from '@/hooks/useAuthentication'
 import { useAuth } from '@/store/authSlice'
+import { CommentError } from '@/types/comment'
 
 /** A server that is awake answers sooner than this. */
 const SHOW_AFTER = 600
+
+const BUSY = new CommentError('busy').message
 
 const BOX = 'material flex max-w-[min(24rem,100%)] items-center gap-3 px-4 py-2 text-sm'
 
@@ -18,6 +21,7 @@ export function RoomStatus() {
     <>
       <div role="status" className="empty:hidden">
         {server.state === 'waking' && <Waking />}
+        {server.state === 'busy' && <div className={BOX}>{BUSY}</div>}
         {server.state === 'offline' && (
           <div className={BOX}>
             Can’t reach the server. You can still look around.

@@ -56,8 +56,8 @@ function fakeRoom() {
     /** Answers before the room does. */
     first: null as ((call: Call) => Answer | Promise<Answer>) | null,
   }
-  const tokenOf = (guest: string, role: string) =>
-    `x.${btoa(JSON.stringify({ guestId: guest, roomId: 'room', role }))}.x`
+  const tokenOf = (guest: string, role: string, roomId = 'room') =>
+    `x.${btoa(JSON.stringify({ guestId: guest, roomId, role }))}.x`
   const entered = (role: string) =>
     [200, { guestKey: role, token: tokenOf(role, role), role }] as [number, unknown]
 
@@ -73,6 +73,11 @@ function fakeRoom() {
       return entered('Lead')
     }
     if (room.closed) return [404]
+    if (route === 'POST /api/rooms/join' && body.code === 'other')
+      return [
+        200,
+        { guestKey: 'Other', token: tokenOf('Other', 'Reviewer', 'other'), role: 'Reviewer' },
+      ]
     if (route === 'POST /api/rooms/join')
       return body.code.startsWith('code-') ? entered(body.code.slice(5)) : [404]
     if (route === 'POST /api/sessions') {
@@ -385,4 +390,145 @@ it('without an API, has no rooms and asks nothing', async () => {
   await screen.findByRole('button', { name: 'Pick' })
   expect(screen.queryByRole('button', { name: 'Start a room' })).toBeNull()
   expect(server.calls).toEqual([])
+})
+
+const savedGuest = () => JSON.parse(localStorage.getItem('drift.guest') ?? 'null')
+
+it('leaves a room after a question to the lead, and shows the comments of this browser again', async () => {
+  await createLocalStore().add({ point: [0, 0, 0], camera, text: 'Mine only' })
+  room.comments = [comment(1, 'x')]
+  const user = open()
+  expect(await screen.findByText('Mine only')).toBeTruthy()
+  expect(
+    screen.getByText(/These comments stay in this browser\. A room starts with its own\./),
+  ).toBeTruthy()
+  const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start a room' })
+  await waitFor(() => expect(start.disabled).toBe(false))
+  await user.click(start)
+  await screen.findByText('Text 1')
+
+  await user.click(screen.getByRole('button', { name: 'Leave room' }))
+  const dialog = () => screen.getByRole('alertdialog', { name: 'Leave this room?' })
+  expect(document.activeElement?.textContent).toBe('Stay in the room')
+  await user.click(within(dialog()).getByRole('button', { name: 'Stay in the room' }))
+  expect(savedGuest()).toMatchObject({ guestKey: 'Lead' })
+
+  await user.click(screen.getByRole('button', { name: 'Leave room' }))
+  await user.click(within(dialog()).getByRole('button', { name: 'Leave room' }))
+  expect(await screen.findByText('Mine only')).toBeTruthy()
+  expect(screen.queryByText('Text 1')).toBeNull()
+  expect(savedGuest()).toBeNull()
+  expect(screen.getByRole('button', { name: 'Start a room' })).toBeTruthy()
+})
+
+it.each<Role>(['Viewer', 'Reviewer'])('lets a %s leave without a question', async (role) => {
+  const user = openAs(role)
+  await user.click(await screen.findByRole('button', { name: 'Leave room' }))
+  expect(await screen.findByRole('button', { name: 'Start a room' })).toBeTruthy()
+  expect(savedGuest()).toBeNull()
+})
+
+it('asks a lead before the invite of another room replaces the key', async () => {
+  room.comments = [comment(1, 'x')]
+  localStorage.setItem(
+    'drift.guest',
+    JSON.stringify({ guestKey: 'Lead', role: 'Lead', invites: {} }),
+  )
+  useAuth.setState({ guestKey: 'Lead', savedRole: 'Lead', invite: 'other' })
+  const user = open()
+  const dialog = await screen.findByRole('alertdialog', { name: 'Go to the other room?' })
+  expect(dialog.textContent).toContain('can’t come back as lead')
+  expect(savedGuest()).toMatchObject({ guestKey: 'Lead' })
+  await user.click(within(dialog).getByRole('button', { name: 'Stay in my room' }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(useAuth.getState()).toMatchObject({ guestKey: 'Lead', offer: null, invite: null })
+  expect(actions(await row(1))).toContain('Delete')
+})
+
+it('goes to the other room when the lead says so', async () => {
+  useAuth.setState({ guestKey: 'Lead', savedRole: 'Lead', invite: 'other' })
+  const user = open()
+  await user.click(await screen.findByRole('button', { name: 'Go to the other room' }))
+  await waitFor(() => expect(savedGuest()).toMatchObject({ guestKey: 'Other', role: 'Reviewer' }))
+  expect(count('POST', '/api/rooms/join')).toBe(1)
+})
+
+it.each<[string, Role, boolean]>([
+  ['a reviewer goes to another room', 'Reviewer', false],
+  ['the room of the lead has closed', 'Lead', true],
+])('does not ask when %s', async (_, savedRole, closed) => {
+  room.first = ({ url }) => (closed && url === '/api/sessions' ? [404] : null)
+  useAuth.setState({ guestKey: savedRole, savedRole, invite: 'other' })
+  open()
+  await waitFor(() => expect(savedGuest()).toMatchObject({ guestKey: 'Other' }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.queryByText(/^This room has closed/)).toBeNull()
+})
+
+it('does not ask when the invite is for the room of the lead', async () => {
+  room.first = ({ url }) =>
+    url === '/api/rooms/join'
+      ? [
+          200,
+          {
+            guestKey: 'Lead',
+            token: `x.${btoa('{"guestId":"Lead","roomId":"room"}')}.x`,
+            role: 'Lead',
+          },
+        ]
+      : null
+  useAuth.setState({ guestKey: 'Lead', savedRole: 'Lead', invite: 'code-Viewer' })
+  open()
+  expect(await screen.findByRole('button', { name: 'Invite' })).toBeTruthy()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+it('says "too many requests" when /health is refused, and waits a minute', async () => {
+  vi.useFakeTimers()
+  room.first = ({ url }) => (url === '/health' ? [429] : null)
+  openAs('Lead')
+  await pass(1_000)
+  expect(screen.getByText('Too many requests. Wait a minute, then try again.')).toBeTruthy()
+  expect(screen.queryByText(/^Waking/)).toBeNull()
+  const asked = count('GET', '/health')
+  await pass(55_000)
+  expect(count('GET', '/health')).toBe(asked)
+  room.first = null
+  await pass(10_000)
+  expect(screen.queryByText(/^Too many/)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Invite' })).toBeTruthy()
+})
+
+it.each(['Reply', 'Edit'])(
+  'keeps an open form when the room closes, and says why: %s',
+  async (form) => {
+    room.comments = [comment(1, 'Lead')]
+    const user = openAs('Lead')
+    const article = await row(1)
+    await user.click(within(article).getByRole('button', { name: form }))
+    const box = within(article).getByRole<HTMLTextAreaElement>('textbox')
+    await user.clear(box)
+    await user.type(box, 'Barred down')
+    room.closed = true
+    await user.click(within(article).getByRole('button', { name: /^(Post|Save)/ }))
+    expect(
+      await within(article).findByText(
+        'You are no longer in this comment’s room. Your text is still here.',
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText(/already deleted/)).toBeNull()
+    expect(box.value).toBe('Barred down')
+    expect(box.isConnected && box.readOnly).toBe(true)
+  },
+)
+
+it('does not say that a comment was deleted when the room has closed', async () => {
+  room.comments = [comment(1, 'Lead')]
+  const user = openAs('Lead')
+  await row(1)
+  room.closed = true
+  await user.click(screen.getByRole('button', { name: 'Resolve' }))
+  expect(await screen.findByText(/^This room has closed/)).toBeTruthy()
+  await act(() => new Promise((done) => setTimeout(done, 50)))
+  expect(screen.queryByText(/already deleted/)).toBeNull()
 })

@@ -5,6 +5,7 @@ import { Pins } from '@/components/layouts/ScanViewer/Pins'
 import { ScanView, type ScanViewHandle } from '@/components/layouts/ScanViewer/ScanView'
 import { ViewControls } from '@/components/layouts/ScanViewer/ViewControls'
 import { RoomControls } from '@/components/layouts/RoomControls/RoomControls'
+import { SwitchRoomDialog } from '@/components/layouts/RoomControls/RoomDialogs'
 import { RoomStatus } from '@/components/layouts/RoomControls/RoomStatus'
 import { useHasRoomControls } from '@/components/layouts/RoomControls/useHasRoomControls'
 import { Button } from '@/components/ui/button'
@@ -70,6 +71,7 @@ function Review({ sample }: { sample: Scan }) {
         {!local && <RoomStatus />}
       </div>
       {canComment && <RoomControls />}
+      <SwitchRoomDialog />
       <ViewControls
         scan={scan}
         legendOnly={phone}

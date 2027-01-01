@@ -7,8 +7,12 @@ import { when } from '@/lib/when'
 import { cn } from '@/lib/utils'
 import { CommentError, type Comment } from '@/types/comment'
 import { CommentForm } from './CommentForm'
+import type { Gone } from './CommentList'
 
-const GONE = new CommentError('gone').message
+const WHY_GONE: Record<Gone, string> = {
+  deleted: new CommentError('gone').message,
+  moved: 'You are no longer in this comment’s room. Your text is still here.',
+}
 const REFUSED = new CommentError('refused').message
 
 /** The open form. A new object each time, to tell one from the next. */
@@ -20,11 +24,11 @@ type CommentRowProps = {
   selection?: object | null
   /** Takes focus when this becomes true. */
   focused?: boolean
-  /** The comment was deleted. The row is only here for what is typed in its form. */
-  gone?: boolean
+  /** The comment is not in the list. The row is only here for what is typed in its form. */
+  gone?: Gone
   /** Tells when a form opens and closes. Keep the function the same between renders. */
   onWriting?: (id: string, writing: boolean) => void
-  /** The form of a deleted comment was closed, and the row goes away. */
+  /** The form of a comment that is gone was closed, and the row goes away. */
   onGoneClosed?: () => void
   onShow: () => void
   /**
@@ -43,7 +47,7 @@ export function CommentRow({
   comment,
   selection = null,
   focused = false,
-  gone = false,
+  gone,
   onWriting,
   onGoneClosed,
   onShow,
@@ -86,7 +90,7 @@ export function CommentRow({
   const closeThis = () => setMode((current) => (current === mode ? null : current))
   // A form stays when the role changes, or what was typed in it would be lost.
   const mayWrite = mode?.form === 'edit' ? onEdit : onReply
-  const closedReason = gone ? GONE : mayWrite ? undefined : REFUSED
+  const closedReason = gone ? WHY_GONE[gone] : mayWrite ? undefined : REFUSED
 
   return (
     <article

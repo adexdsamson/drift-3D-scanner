@@ -12,8 +12,8 @@ const NO_PLACE = 'This room has no place for more guests.'
 
 export const BUSY = new CommentError('busy').message
 
-/** The request for a token that is running. There is never more than one. */
-let running: Promise<string> | null = null
+/** The request for a token that is running, and for which guest. */
+let running: { guestKey: string; token: Promise<string> } | null = null
 
 function ask(viewAs: Role | undefined) {
   const { guestKey } = useAuth.getState()
@@ -21,23 +21,35 @@ function ask(viewAs: Role | undefined) {
   // This guest may have gone to another room by the time the answer comes.
   const isStill = () => useAuth.getState().guestKey === guestKey
 
-  running = startSession(guestKey, viewAs)
+  const token = startSession(guestKey, viewAs)
     .then((answer) => {
       if (isStill()) useAuth.getState().renewed(answer, viewAs)
       return answer.token
     })
     .catch((error) => {
       // An unknown key and a closed room are both 404. Neither gets better.
-      if (statusOf(error) === 404 && isStill()) useAuth.getState().leave(CLOSED)
+      if (statusOf(error) === 404 && isStill()) lose()
       throw error
     })
     .finally(() => {
-      running = null
+      if (running?.token === token) running = null
     })
-  return running
+  running = { guestKey, token }
+  return token
 }
 
-const renew = () => running ?? ask(useAuth.getState().viewAs)
+/** The room has closed. If a place in another one is waiting, nothing is lost by taking it. */
+function lose() {
+  const { offer, enter, leave } = useAuth.getState()
+  if (offer) enter(offer)
+  else leave(CLOSED)
+}
+
+/** The running request, unless it is for a room that this guest has left. */
+const runningNow = () =>
+  running?.guestKey === useAuth.getState().guestKey ? running?.token : undefined
+
+const renew = () => runningNow() ?? ask(useAuth.getState().viewAs)
 
 /** This guest in this room. */
 export const session: Session = {
@@ -51,17 +63,24 @@ export const session: Session = {
 /** Lowers the role in effect, or puts the full one back. */
 export async function viewAs(role: Role) {
   // A renewal that ends later would put the old role back.
-  while (running) await running.catch(() => {})
+  while (runningNow()) await runningNow()?.catch(() => {})
   await ask(role === useAuth.getState().fullRole ? undefined : role)
 }
 
 /** Uses the invite if there is one, or the key from an earlier visit. Rejects if it can be tried again. */
 export async function openRoom() {
-  const { invite, guestKey, enter, refuseInvite } = useAuth.getState()
+  const { invite, guestKey, savedRole, enter, holdOffer, refuseInvite } = useAuth.getState()
   if (invite) {
     try {
-      enter(await joinRoom(invite, guestKey))
-      return true
+      const answer = await joinRoom(invite, guestKey)
+      // Another key is another room. A lead's key can't be had again, so ask first. Ask also when
+      // the role is not known.
+      const canLose = savedRole === 'Viewer' || savedRole === 'Reviewer'
+      if (!guestKey || guestKey === answer.guestKey || canLose) {
+        enter(answer)
+        return true
+      }
+      holdOffer(answer)
     } catch (error) {
       const status = statusOf(error)
       if (status === 409) refuseInvite(NO_PLACE)

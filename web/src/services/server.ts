@@ -1,10 +1,10 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query'
-import { apiUrl, isUnreachable, publicApi } from '@/lib/axiosInstance'
+import { apiUrl, isUnreachable, publicApi, statusOf } from '@/lib/axiosInstance'
 
 const KEY = ['health']
 const WAIT_FOR = 120_000
 const ASK_EVERY = 5_000
-/** After the banner gave up. Someone can leave the page open. */
+/** After it gave up, or was refused. The request limit counts by the minute. */
 const LOOK_AGAIN_EVERY = 60_000
 /** A check that was fine this recently is not done again. */
 const TRUST_FOR = 10_000
@@ -19,7 +19,8 @@ async function waitForServer({ signal }: { signal: AbortSignal }) {
       await publicApi.get('/health', { signal })
       return true
     } catch (error) {
-      if (signal.aborted || Date.now() + ASK_EVERY > end) throw error
+      // Asking on would keep the address over the request limit.
+      if (signal.aborted || statusOf(error) === 429 || Date.now() + ASK_EVERY > end) throw error
     }
     await pause(ASK_EVERY)
     signal.throwIfAborted()
@@ -44,7 +45,9 @@ export function useServer() {
     : health.isFetching || health.isPending
       ? 'waking'
       : health.isError
-        ? 'offline'
+        ? statusOf(health.error) === 429
+          ? 'busy'
+          : 'offline'
         : 'awake'
   return { state, retry: () => void health.refetch() } as const
 }

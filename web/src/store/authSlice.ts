@@ -7,8 +7,9 @@ const STORAGE_KEY = 'drift.guest'
 const INVITE_KEY = 'drift.invite'
 
 type InviteCodes = Partial<Record<Role, string>>
-type Saved = { guestKey: string; invites: InviteCodes }
+type Saved = { guestKey: string; invites: InviteCodes; role?: Role }
 type TokenAnswer = { token: string; role: Role }
+type GuestAnswer = TokenAnswer & { guestKey: string }
 
 /** What the API says about this guest. `role` is the one in effect. */
 type RoomSession = TokenAnswer & { guestId: string; roomId: string }
@@ -16,6 +17,10 @@ type RoomSession = TokenAnswer & { guestId: string; roomId: string }
 type AuthState = {
   /** Opens the room again. Whoever has it is this guest. */
   guestKey: string | null
+  /** The full role at the last answer, also from an earlier visit. */
+  savedRole: Role | null
+  /** A place in another room, until the lead of this one says whether to take it. */
+  offer: GuestAnswer | null
   /** The code of an invite that is still to be used. */
   invite: string | null
   /** Null until the API has answered. */
@@ -31,10 +36,13 @@ type AuthState = {
   setInvite: (code: string) => void
   /** The invite does not work. */
   refuseInvite: (notice: string) => void
-  enter: (answer: TokenAnswer & { guestKey: string }) => void
+  enter: (answer: GuestAnswer) => void
+  /** The invite is used, but the key of this room stays until `enter`. */
+  holdOffer: (offer: GuestAnswer) => void
+  refuseOffer: () => void
   renewed: (answer: TokenAnswer, viewAs: Role | undefined) => void
-  /** The room is gone. Comments are in this browser again. */
-  leave: (notice: string) => void
+  /** Forgets the room and its key. Comments are in this browser again. */
+  leave: (notice: string | null) => void
   keepInvite: (role: Role, code: string) => void
   setNotice: (notice: string | null) => void
 }
@@ -91,14 +99,15 @@ const sessionOf = ({ token, role }: TokenAnswer): RoomSession => {
 
 /** What was saved by an earlier visit. */
 function saved() {
-  if (!apiUrl()) return { guestKey: null, invites: {}, invite: null }
-  const { guestKey = null, invites = {} } = readGuest()
-  return { guestKey, invites, invite: load(tab, INVITE_KEY) }
+  if (!apiUrl()) return { guestKey: null, invites: {}, savedRole: null, invite: null }
+  const { guestKey = null, invites = {}, role: savedRole = null } = readGuest()
+  return { guestKey, invites, savedRole, invite: load(tab, INVITE_KEY) }
 }
 
 export const useAuth = create<AuthState>()((set, get) => ({
   ...saved(),
   session: null,
+  offer: null,
   fullRole: null,
   viewAs: undefined,
   notice: null,
@@ -113,10 +122,12 @@ export const useAuth = create<AuthState>()((set, get) => ({
   enter: ({ guestKey, ...answer }) => {
     // The same key is the same room, so its links still work.
     const invites = guestKey === get().guestKey ? get().invites : {}
-    saveGuest({ guestKey, invites })
+    saveGuest({ guestKey, invites, role: answer.role })
     save(tab, INVITE_KEY, null)
     set({
       guestKey,
+      savedRole: answer.role,
+      offer: null,
       invites,
       invite: null,
       session: sessionOf(answer),
@@ -125,22 +136,38 @@ export const useAuth = create<AuthState>()((set, get) => ({
       notice: null,
     })
   },
-  renewed: (answer, viewAs) =>
-    set(({ fullRole }) => ({
-      session: sessionOf(answer),
-      viewAs,
-      fullRole: viewAs ? fullRole : answer.role,
-    })),
+  holdOffer: (offer) => {
+    save(tab, INVITE_KEY, null)
+    set({ invite: null, offer })
+  },
+  refuseOffer: () => set({ offer: null }),
+  renewed: (answer, viewAs) => {
+    const session = sessionOf(answer)
+    if (viewAs) return set({ session, viewAs })
+    const { guestKey, invites } = get()
+    if (guestKey && readGuest().guestKey === guestKey)
+      saveGuest({ guestKey, invites, role: answer.role })
+    set({ session, viewAs, fullRole: answer.role, savedRole: answer.role })
+  },
   leave: (notice) => {
     // Another tab can be in another room by now. Leave that one alone.
     if (readGuest().guestKey === get().guestKey) save(local, STORAGE_KEY, null)
-    set({ guestKey: null, invites: {}, session: null, fullRole: null, viewAs: undefined, notice })
+    set({
+      guestKey: null,
+      invites: {},
+      session: null,
+      fullRole: null,
+      savedRole: null,
+      viewAs: undefined,
+      notice,
+    })
   },
   keepInvite: (role, code) => {
-    const { guestKey } = get()
+    const { guestKey, savedRole } = get()
     if (!guestKey) return
     const invites = { ...get().invites, [role]: code }
-    if (readGuest().guestKey === guestKey) saveGuest({ guestKey, invites })
+    if (readGuest().guestKey === guestKey)
+      saveGuest({ guestKey, invites, role: savedRole ?? undefined })
     set({ invites })
   },
   setNotice: (notice) => set({ notice }),

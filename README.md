@@ -3,7 +3,9 @@
 A 3D mine scan viewer where a team pins comments to the rock and resolves them.
 "Start a room" makes a shared room, and its lead invites others with a link as viewer or reviewer.
 Without a room, comments are saved only in your own browser (localStorage), and nobody else sees
-them.
+them. They stay there when you start a room, and "Leave room" shows them again.
+A browser keeps one room at a time. Only the browser that started a room can open it as lead, so a
+lead who leaves, or who goes to another room, can't come back as lead. The app asks first.
 This is a personal project. AI tools were used to build it.
 
 ## Scan credit
