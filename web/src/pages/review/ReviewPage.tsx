@@ -1,56 +1,35 @@
-import { useMemo } from 'react'
-import { OrbitControls } from '@react-three/drei'
-import { Canvas } from '@react-three/fiber'
+import { useRef, useState } from 'react'
+import { ScanView, type ScanViewHandle } from '@/components/layouts/ScanViewer/ScanView'
+import { ViewControls } from '@/components/layouts/ScanViewer/ViewControls'
 import { Button } from '@/components/ui/button'
-import { useThemeColour } from '@/lib/theme'
 import { useScan } from '@/services/scan'
-import type { Scan } from '@/types/scan'
+import { useViewer } from '@/store/viewerSlice'
+import type { Scan, Vec3 } from '@/types/scan'
 
 const SAMPLE_URL = `${import.meta.env.BASE_URL}sample.ply`
 
-function ScanCanvas({ scan }: { scan: Scan }) {
-  const colour = useThemeColour('--muted-foreground')
-  // The points are centred on 0,0,0, so the furthest one gives the scan's size.
-  const radius = useMemo(() => {
-    let furthest = 0
-    const p = scan.positions
-    for (let i = 0; i < p.length; i += 3) {
-      furthest = Math.max(furthest, Math.hypot(p[i], p[i + 1], p[i + 2]))
-    }
-    return furthest || 1
-  }, [scan])
+function Review({ scan }: { scan: Scan }) {
+  const view = useRef<ScanViewHandle>(null)
+  const pointSize = useViewer((state) => state.pointSize)
+  const focus = useViewer((state) => state.focus)
+  const [picked, setPicked] = useState<Vec3 | null>(null)
 
   return (
-    <Canvas
-      frameloop="demand"
-      camera={{
-        up: [0, 0, 1], // PLY scans are Z-up
-        position: [-radius * 0.8, -radius * 1.2, radius * 0.8],
-        near: radius / 1000,
-        far: radius * 20,
-      }}
-    >
-      <points>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" args={[scan.positions, 3]} />
-        </bufferGeometry>
-        <pointsMaterial color={colour} size={0.06} />
-      </points>
-      <OrbitControls makeDefault />
-    </Canvas>
+    <main className="h-full">
+      <ScanView ref={view} scan={scan} pointSize={pointSize} focus={focus} onPick={setPicked} />
+      <output className="material absolute top-20 left-3 rounded-md px-3.5 py-2 text-[13px] tabular-nums empty:hidden">
+        {picked &&
+          `E ${picked[0].toFixed(2)}, N ${picked[1].toFixed(2)}, height ${picked[2].toFixed(2)} m`}
+      </output>
+      <ViewControls scan={scan} onReset={() => view.current?.resetView()} />
+    </main>
   )
 }
 
 export function ReviewPage() {
   const scan = useScan(SAMPLE_URL)
 
-  if (scan.data) {
-    return (
-      <main className="h-full">
-        <ScanCanvas scan={scan.data} />
-      </main>
-    )
-  }
+  if (scan.data) return <Review scan={scan.data} />
   return (
     <main className="grid h-full place-content-center justify-items-center gap-3 text-sm">
       {scan.isError ? (

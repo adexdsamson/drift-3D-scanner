@@ -1,0 +1,161 @@
+import { useEffect, useImperativeHandle, useRef } from 'react'
+import type { KeyboardEvent, PointerEvent, ReactNode, Ref, RefObject } from 'react'
+import { Canvas } from '@react-three/fiber'
+import { toFile, toScene } from '@/lib/scan/recentre'
+import { flickSpeed, isClick, movePress, startPress, type Press } from '@/lib/scan/pick'
+import type { CameraPose, Scan, Vec3 } from '@/types/scan'
+import { CameraRig, type Rig } from './CameraRig'
+import { ScanPoints } from './ScanPoints'
+
+export type ScanViewHandle = { resetView: () => void }
+
+type ScanViewProps = {
+  scan: Scan
+  /** In CSS pixels. */
+  pointSize: number
+  /** Called with a point of the scan and the current view. Leave out to turn picking off. */
+  onPick?: (point: Vec3, camera: CameraPose) => void
+  /** Flies the camera here each time it is a new object. */
+  focus?: CameraPose | null
+  /** Pixels covered by panels. The view is centred in what is left. */
+  insetRight?: number
+  insetBottom?: number
+  /** Things in the 3D scene, such as pins. Their positions are file coordinates. */
+  children?: ReactNode
+  ref?: Ref<ScanViewHandle>
+}
+
+const CLICK_REACH = [4, 14]
+const CENTRE_REACH = [4, 14, 80]
+
+const KEYS: Record<string, (rig: Rig) => void> = {
+  ArrowLeft: (rig) => rig.orbit(-0.12, 0),
+  ArrowRight: (rig) => rig.orbit(0.12, 0),
+  ArrowUp: (rig) => rig.orbit(0, 0.1),
+  ArrowDown: (rig) => rig.orbit(0, -0.1),
+  '+': (rig) => rig.zoom(0.88),
+  '=': (rig) => rig.zoom(0.88),
+  '-': (rig) => rig.zoom(1 / 0.88),
+  '0': (rig) => rig.goHome(),
+}
+
+const convert = (pose: CameraPose, to: typeof toFile, offset: Vec3): CameraPose => ({
+  position: to(pose.position, offset),
+  target: to(pose.target, offset),
+})
+
+/** The 3D scan. Every position that goes in or out is in the file's coordinates. */
+export function ScanView({
+  scan,
+  pointSize,
+  onPick,
+  focus = null,
+  insetRight = 0,
+  insetBottom = 0,
+  children,
+  ref,
+}: ScanViewProps) {
+  const rig = useRef<Rig>(null)
+  const press = useRef<Press | null>(null)
+  const { offset } = scan
+
+  useImperativeHandle(ref, () => ({ resetView: () => rig.current?.flyHome() }), [])
+
+  function pick(x: number, y: number, reaches: number[]) {
+    const point = onPick && rig.current?.pick(x, y, reaches)
+    if (point) onPick(toFile(point, offset), convert(rig.current!.pose(), toFile, offset))
+  }
+
+  function onPointerDown(event: PointerEvent) {
+    rig.current?.stop()
+    // A second finger makes it a zoom. A press on a pin belongs to the pin.
+    const canPick =
+      event.isPrimary && event.button === 0 && event.target instanceof HTMLCanvasElement
+    press.current = canPick ? startPress(event.pointerId, event.clientX, event.clientY, event.timeStamp) : null
+  }
+
+  function onPointerMove(event: PointerEvent) {
+    if (press.current?.pointerId !== event.pointerId) return
+    press.current = movePress(press.current, event.clientX, event.clientY, event.timeStamp)
+  }
+
+  function onPointerUp(event: PointerEvent) {
+    const released = press.current
+    if (released?.pointerId !== event.pointerId) return
+    press.current = null
+    if (!isClick(released, event.pointerId)) {
+      // With these keys the drag moved the view sideways instead.
+      const panned = event.ctrlKey || event.metaKey || event.shiftKey
+      const speed = flickSpeed(released, event.timeStamp)
+      if (speed && !panned) rig.current?.flick(speed)
+      return
+    }
+    const canvas = event.currentTarget.getBoundingClientRect()
+    pick(event.clientX - canvas.left, event.clientY - canvas.top, CLICK_REACH)
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.target !== event.currentTarget) return
+    if (event.ctrlKey || event.metaKey || event.altKey || !rig.current) return
+    if (event.key === 'Enter') {
+      if (event.repeat) return
+      rig.current.stop()
+      pick(...rig.current.centre(), CENTRE_REACH)
+    } else if (Object.hasOwn(KEYS, event.key)) {
+      KEYS[event.key](rig.current)
+    } else return
+    event.preventDefault()
+  }
+
+  return (
+    <div
+      role="application"
+      tabIndex={0}
+      aria-label={`3D scan. Arrow keys rotate, plus and minus zoom, 0 resets the view${
+        onPick ? ', Enter picks the spot at the centre' : ''
+      }.`}
+      className="group relative size-full cursor-grab touch-none overflow-hidden bg-viewport outline-none select-none active:cursor-grabbing"
+      onPointerDownCapture={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => (press.current = null)}
+      onWheelCapture={() => rig.current?.stop()}
+      onKeyDown={onKeyDown}
+    >
+      <Canvas frameloop="demand" camera={{ up: [0, 0, 1], fov: 50 }}>
+        <ScanPoints scan={scan} pointSize={pointSize} />
+        <CameraRig ref={rig} scan={scan} insetRight={insetRight} insetBottom={insetBottom} />
+        <Focus rig={rig} focus={focus} offset={offset} />
+        <group position={toScene([0, 0, 0], offset)}>{children}</group>
+      </Canvas>
+      {/* Over the canvas, which would hide an outline on the element itself. */}
+      <div className="pointer-events-none absolute inset-0 hidden ring-[3px] ring-ring ring-inset group-focus-visible:block">
+        {onPick && (
+          <div
+            className="absolute size-5 -translate-1/2 bg-[linear-gradient(var(--foreground),var(--foreground)),linear-gradient(var(--foreground),var(--foreground))] bg-[size:2px_100%,100%_2px] bg-center bg-no-repeat"
+            style={{
+              left: `calc(50% - ${insetRight / 2}px)`,
+              top: `calc(50% - ${insetBottom / 2}px)`,
+            }}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Inside the canvas, so that the first focus waits until the camera exists. */
+function Focus({
+  rig,
+  focus,
+  offset,
+}: {
+  rig: RefObject<Rig | null>
+  focus: CameraPose | null
+  offset: Vec3
+}) {
+  useEffect(() => {
+    if (focus) rig.current?.flyTo(convert(focus, toScene, offset))
+  }, [rig, focus, offset])
+  return null
+}
