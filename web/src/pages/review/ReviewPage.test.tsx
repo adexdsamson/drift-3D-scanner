@@ -20,6 +20,8 @@ const scanOf = (count: number, total = count): Scan => ({
 const camera: CameraPose = { position: [1, 1, 1], target: [0, 0, 0] }
 
 let phone = false
+/** Scans with this many points can't be drawn. */
+let broken = 0
 vi.mock('@/lib/scan/load', () => ({ loadScan: async () => scanOf(1) }))
 vi.mock('@/lib/scan/localFile', async (original) => ({
   ...(await original<object>()),
@@ -36,12 +38,15 @@ vi.mock('@/components/layouts/ScanViewer/ScanView', () => ({
     scan: Scan
     onPick?: (point: Vec3, camera: CameraPose) => void
     children: React.ReactNode
-  }) => (
-    <div aria-label={`scan of ${scan.count}`}>
-      {onPick && <button onClick={() => onPick([0, 0, 0], camera)}>Pick</button>}
-      {children}
-    </div>
-  ),
+  }) => {
+    if (scan.count === broken) throw new Error('Secret detail')
+    return (
+      <div aria-label={`scan of ${scan.count}`}>
+        {onPick && <button onClick={() => onPick([0, 0, 0], camera)}>Pick</button>}
+        {children}
+      </div>
+    )
+  },
 }))
 
 const read = vi.mocked(openLocalScan)
@@ -52,6 +57,7 @@ const button = (name: string) => screen.getByRole('button', { name })
 
 beforeEach(async () => {
   phone = false
+  broken = 0
   localStorage.clear()
   useViewer.setState(clean, true)
   read.mockReset()
@@ -67,18 +73,23 @@ beforeEach(async () => {
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
-async function start() {
+function renderPage() {
   const router = createMemoryRouter([
     { element: <ViewerLayout />, children: [{ index: true, element: <ReviewPage /> }] },
   ])
-  const page = render(
+  return render(
     <QueryClientProvider client={new QueryClient()}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+}
+
+async function start() {
+  const page = renderPage()
   await waitFor(() => expect(pins()).toHaveLength(1))
   const user = userEvent.setup()
   const choose = () => user.upload(screen.getByLabelText('LAS or LAZ file'), file)
@@ -190,4 +201,45 @@ it('keeps every pin during a search, and a pin ends the search to show its comme
   await user.click(pins()[0])
   expect(useViewer.getState()).toMatchObject({ query: '', panelOpen: true })
   expect(screen.getByRole('article', { name: 'Comment 1 by You' }).dataset.selected).toBe('true')
+})
+
+/** What `canvas.getContext` gives: null in a browser without WebGL. */
+function breakScan(count: number, context: object | null) {
+  broken = count
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as null)
+}
+
+it('says that the browser can’t show 3D, and keeps the comments', async () => {
+  breakScan(1, null)
+  renderPage()
+  expect(await screen.findByText('This browser can’t show 3D')).toBeTruthy()
+  expect(screen.queryByText(/Secret detail/)).toBeNull()
+  expect(screen.queryByText(/Click a spot/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Reset view' })).toBeNull()
+
+  const user = userEvent.setup()
+  const row = await screen.findByRole('article', { name: 'Comment 1 by You' })
+  expect(row.textContent).toContain('Loose rock')
+  await user.click(button('Resolve'))
+  expect(await screen.findByRole('button', { name: 'Reopen' })).toBeTruthy()
+})
+
+it('says that the scan can’t be drawn when it is not the browser', async () => {
+  breakScan(1, {})
+  renderPage()
+  expect(await screen.findByText('The 3D view stopped working')).toBeTruthy()
+  expect(screen.queryByText(/This browser/)).toBeNull()
+  expect(button('Reload the page')).toBeTruthy()
+})
+
+it('can go back to the sample from a local file that can’t be drawn', async () => {
+  const { user, choose } = await start()
+  breakScan(7, {})
+  read.mockResolvedValue(scanOf(7))
+  await choose()
+  expect(await screen.findByText('The 3D view stopped working')).toBeTruthy()
+  await user.click(button('Back to the sample'))
+  expect(screen.getByLabelText('scan of 1')).toBeTruthy()
+  expect(screen.queryByText('The 3D view stopped working')).toBeNull()
 })

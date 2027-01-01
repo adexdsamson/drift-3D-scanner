@@ -47,6 +47,8 @@ type CommentPanelProps = {
   hidden?: boolean
   /** Leaves room for the controls above it. */
   lowered?: boolean
+  /** False when there is no scan to click. */
+  canPin?: boolean
   onCancelDraft?: () => void
 }
 
@@ -54,6 +56,7 @@ type CommentPanelProps = {
 export function CommentPanel({
   hidden = false,
   lowered = false,
+  canPin = true,
   onCancelDraft,
 }: CommentPanelProps) {
   const { panelOpen, setPanelOpen, selection, select, showComment, draft, endDraft } = useViewer()
@@ -231,7 +234,7 @@ export function CommentPanel({
           >
             <CommentList
               emptyHint={
-                access.add
+                access.add && canPin
                   ? 'Click a spot on the scan to pin the first one.'
                   : 'Comments from the team will show here.'
               }
@@ -303,7 +306,9 @@ export function CommentPanel({
                 {opening
                   ? 'Opening the room.'
                   : access.add
-                    ? 'Click a spot on the scan to pin a comment.'
+                    ? canPin
+                      ? 'Click a spot on the scan to pin a comment.'
+                      : 'New comments need the 3D view.'
                     : 'You can look around and read comments. To add one, ask the lead for a reviewer link.'}
                 {!shared &&
                   apiUrl() &&
