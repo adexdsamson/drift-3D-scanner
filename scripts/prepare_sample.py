@@ -88,15 +88,19 @@ def make_header(count, dtype):
 
 
 def thin(points, max_points, max_mb):
-    """Keep evenly spaced points, in file order, so that both limits are met."""
-    total = len(points)
+    """Keep evenly spaced usable points, in file order, so that both limits are met."""
+    # Scanners write NaN for "no return".
+    usable = np.flatnonzero(np.logical_and.reduce([np.isfinite(points[name]) for name in "xyz"]))
+    total = len(usable)
+    if not total:
+        raise ValueError("no usable points")
     # Drops the gaps that unused properties leave in the record.
     dtype = np.dtype([(name, points.dtype[name]) for name in points.dtype.names])
     room = int(max_mb * 1_000_000) - len(make_header(total, dtype))
     keep = min(total, max_points, room // dtype.itemsize)
     if keep < 1:
         raise ValueError("the limits leave no points")
-    picked = points[np.arange(keep) * total // keep]
+    picked = points[usable[np.arange(keep) * total // keep]]
     out = np.empty(keep, dtype=dtype)
     for name in dtype.names:
         out[name] = picked[name]

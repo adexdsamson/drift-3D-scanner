@@ -101,6 +101,26 @@ def test_max_mb_limits_the_whole_file(tmp_path):
     assert len(out) > 2000
 
 
+@pytest.mark.parametrize("fmt", ["ascii", "binary_little_endian"])
+def test_points_with_bad_coordinates_are_dropped(tmp_path, fmt):
+    src = tmp_path / "in.ply"
+    points = cloud(10, XYZ + RGB)
+    points["x"][0], points["y"][4], points["z"][9] = np.nan, np.inf, -np.inf
+    write_ply(src, points, XYZ + RGB, fmt)
+    out = run(src, tmp_path / "out.ply")
+    assert np.array_equal(out, points[[1, 2, 3, 5, 6, 7, 8]])
+    assert len(run(src, tmp_path / "few.ply", "--max-points", "5")) == 5
+
+
+def test_only_bad_points_is_refused(tmp_path):
+    src = tmp_path / "in.ply"
+    points = cloud(2, XYZ)
+    points["x"] = np.nan
+    write_ply(src, points, XYZ)
+    with pytest.raises(SystemExit, match="no usable points"):
+        main([str(src), str(tmp_path / "out.ply")])
+
+
 def test_big_endian_is_refused(tmp_path):
     src = tmp_path / "in.ply"
     write_ply(src, cloud(3, XYZ), XYZ, "binary_big_endian")

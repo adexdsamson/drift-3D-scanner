@@ -110,6 +110,20 @@ function parseAscii(buffer: ArrayBuffer, { count, properties, dataStart }: Heade
   return { raw, colors }
 }
 
+/** Scanners write NaN for "no return". One bad value would spoil the centre and the view. */
+function dropBadPoints({ raw, colors }: Points): Points {
+  let kept = 0
+  for (let i = 0; i < raw.length; i += 3) {
+    if (![raw[i], raw[i + 1], raw[i + 2]].every(Number.isFinite)) continue
+    raw.copyWithin(kept, i, i + 3)
+    colors?.copyWithin(kept, i, i + 3)
+    kept += 3
+  }
+  if (!kept) throw new Error('The PLY file has no usable points.')
+  if (kept === raw.length) return { raw, colors }
+  return { raw: raw.slice(0, kept), colors: colors?.slice(0, kept) }
+}
+
 function parsePly(buffer: ArrayBuffer): Points {
   const header = parseHeader(buffer)
   if (header.format === 'binary_little_endian') return parseBinary(buffer, header)
@@ -124,6 +138,6 @@ function parsePly(buffer: ArrayBuffer): Points {
 export async function loadScan(url: string): Promise<Scan> {
   const response = await fetch(url)
   if (!response.ok) throw new Error(`The scan download failed (${response.status}).`)
-  const { raw, colors } = parsePly(await response.arrayBuffer())
+  const { raw, colors } = dropBadPoints(parsePly(await response.arrayBuffer()))
   return { ...recentre(raw), colors, count: raw.length / 3 }
 }
