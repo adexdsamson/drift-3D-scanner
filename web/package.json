@@ -11,7 +11,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint . --max-warnings 0",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "cypress run --browser chrome"
   },
   "dependencies": {
     "@adexdsamson/forge": "~1.1",
@@ -42,6 +43,7 @@
     "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.4.0",
     "@vitest/web-worker": "^5.1.2",
+    "cypress": "^16.7.0",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.8",

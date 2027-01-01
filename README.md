@@ -29,6 +29,9 @@ npm run dev
 Checks: `npm test`, `npm run lint` and `npm run build`. The workflow in
 `.github/workflows/web.yml` runs them, and the script tests, on every push and pull request.
 
+`npm ci` also downloads the Cypress program, which only the browser test below needs. To skip it,
+set the environment variable `CYPRESS_INSTALL_BINARY=0`.
+
 ## Run the API
 
 The shared rooms need the API. It needs the .NET 10 SDK and a PostgreSQL 16 server.
@@ -68,6 +71,22 @@ dotnet ef migrations add NameOfTheChange --project api
 
 Rooms close after 7 days without activity. The API deletes them when it starts and once a day.
 
+## Test it in a browser
+
+`web/cypress/e2e/shared-review.cy.ts` plays a lead, a reviewer and a viewer in one room. It needs
+Chrome and PostgreSQL. Start the API and the web app as above, with `VITE_API_URL`, then:
+
+```sh
+cd web
+npm run e2e
+```
+
+It makes one new room in the API's database each time. If you run it again at once, it can reach
+the limit of 60 requests a minute, so wait a minute first.
+
+The workflow in `.github/workflows/api.yml` runs `dotnet test` and this test on every push and
+pull request, with its own PostgreSQL, the built web app and the API in production mode.
+
 ## Open your own scan
 
 "Open file" reads LAS and LAZ files up to version 1.4 and 500 MB. The file stays on your
@@ -86,21 +105,23 @@ python3 -m pytest scripts
 
 ## Deploy
 
-A push to `main` that passes the checks asks the static host to deploy that commit. Until the
-secret below exists, nothing is deployed and the workflow still passes.
+A push to `main` that passes the checks asks the hosts to deploy that commit: `web.yml` for the web
+app and `api.yml` for the API. They run side by side, so neither waits for the checks of the other.
+Until the secrets below exist, nothing is deployed and the workflows still pass.
 
 1. Create the static site on the host, from this repository and the `main` branch:
    - root folder `web`
    - build command `npm ci && npm run build`
    - publish folder `dist` (that is `web/dist`)
    - environment variable `NODE_VERSION` set to `22.22.2`
+   - environment variable `CYPRESS_INSTALL_BINARY` set to `0`, as the site does not need Cypress
    - environment variable `VITE_API_URL` set to the address of the API (see below), without a
      path. Without it the site has no shared rooms. After a change, build the site again.
    - automatic deploys off, so that only checked commits go out
 2. Copy the site's deploy hook URL.
 3. Save it as a repository secret named `DEPLOY_HOOK_URL`. Never commit it.
 
-The workflow adds `&ref=<commit>` to the URL, so the host must give a hook URL that already
+Each workflow adds `&ref=<commit>` to its URL, so the host must give a hook URL that already
 has a query string and accepts `ref`.
 A green deploy step only means that the host accepted the request. Check on the host that the
 build finished.
@@ -133,4 +154,7 @@ done
 - Right after that, open `/health` on a phone without Wi-Fi. It must work. If it gives 429, people
   share one limit: raise `ProxyHops` by one and do both checks again.
 
-Automatic deploys are off, so start each deploy on Render by hand for now.
+Render's automatic deploys are off, so that only checked commits go out. To let `api.yml` start
+them, copy the deploy hook URL of `drift-api` from its settings on Render, and save it as a
+repository secret named `API_DEPLOY_HOOK_URL`. Never commit it. Without it, start each deploy on
+Render by hand.
