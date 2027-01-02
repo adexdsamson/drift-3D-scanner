@@ -5,6 +5,7 @@ import { useFormState, useWatch, type Control } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { useToaster } from '@/hooks/useToaster'
+import { newId } from '@/lib/id'
 import { checkText, CommentError, MAX_TEXT, type RequestId } from '@/types/comment'
 
 type Values = { text: string }
@@ -66,7 +67,7 @@ export function CommentForm({
   function requestIdFor(text: string) {
     const { focusKey } = fields
     if (sent.current?.text !== text || sent.current.focusKey !== focusKey)
-      sent.current = { text, focusKey, requestId: crypto.randomUUID() }
+      sent.current = { text, focusKey, requestId: newId() }
     return sent.current.requestId
   }
 

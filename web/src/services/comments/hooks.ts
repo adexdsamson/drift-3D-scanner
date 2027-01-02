@@ -67,7 +67,7 @@ export const useUpdateComment = () =>
     (comments, changed) => comments.map((old) => (old.id === changed.id ? changed : old)),
   )
 
-export const useRemoveComment = () => 
+export const useRemoveComment = () =>
   useChange(
     (store, id: string) => store.remove(id),
     (comments, _, id) => comments.filter((old) => old.id !== id),

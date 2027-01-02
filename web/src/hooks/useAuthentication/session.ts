@@ -8,6 +8,7 @@ const CLOSED =
   'This room has closed. Rooms close after 7 days without activity. New comments stay in this browser.'
 const BAD_INVITE =
   'That invite doesn’t work. The room may have closed after 7 idle days. Ask for a new link.'
+const OTHER_CLOSED = 'The other room has closed. You are still in your own room.'
 const NO_PLACE = 'This room has no place for more guests.'
 
 export const BUSY = new CommentError('busy').message
@@ -43,6 +44,26 @@ function lose() {
   const { offer, enter, closed } = useAuth.getState()
   if (offer) enter(offer)
   else closed(CLOSED)
+}
+
+/**
+ * Goes to the other room, which gives up this one for good. An offer can be days old, so this first
+ * makes sure that the room is still there. Rejects if it can be tried again.
+ */
+export async function takeOffer() {
+  const { offer, enter, refuseOffer, setNotice } = useAuth.getState()
+  if (!offer) return
+  // The lead can choose to stay before the answer comes.
+  const isStill = () => useAuth.getState().offer === offer
+  try {
+    const answer = await startSession(offer.guestKey)
+    if (isStill()) enter({ ...answer, guestKey: offer.guestKey })
+  } catch (error) {
+    if (!isStill()) return
+    if (statusOf(error) !== 404) throw error
+    refuseOffer()
+    setNotice(OTHER_CLOSED)
+  }
 }
 
 /** The running request, unless it is for a room that this guest has left. */

@@ -1,3 +1,4 @@
+import { newId } from '@/lib/id'
 import { checkText, CommentError, MAX_COMMENTS } from '@/types/comment'
 import type { Comment, CommentStore } from '@/types/comment'
 
@@ -129,7 +130,7 @@ function find({ comments }: Saved, id: string) {
   return comment
 }
 
-const stamp = () => ({ id: crypto.randomUUID(), createdAt: new Date().toISOString() })
+const stamp = () => ({ id: newId(), createdAt: new Date().toISOString() })
 
 /** Comments in this browser. Every call reads storage again, so that two tabs can't undo each other. */
 export function createLocalStore(): CommentStore {

@@ -46,7 +46,8 @@ namespace Drift.Api.Data.Migrations
                 table: "Replies",
                 column: "AuthorId",
                 principalTable: "Guests",
-                principalColumn: "Id");
+                principalColumn: "Id",
+                onDelete: ReferentialAction.Cascade);
         }
 
         /// <inheritdoc />

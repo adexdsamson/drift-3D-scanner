@@ -271,7 +271,7 @@ namespace Drift.Api.Data.Migrations
                     b.HasOne("Drift.Api.Data.Guest", null)
                         .WithMany()
                         .HasForeignKey("AuthorId")
-                        .OnDelete(DeleteBehavior.NoAction);
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.HasOne("Drift.Api.Data.CommentEntity", null)
                         .WithMany("Replies")

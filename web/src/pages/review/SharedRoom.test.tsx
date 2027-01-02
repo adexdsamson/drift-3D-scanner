@@ -81,6 +81,8 @@ function fakeRoom() {
     if (route === 'POST /api/rooms/join')
       return body.code.startsWith('code-') ? entered(body.code.slice(5)) : [404]
     if (route === 'POST /api/sessions') {
+      if (body.guestKey === 'Other')
+        return [200, { token: tokenOf('Other', 'Reviewer', 'other'), role: 'Reviewer' }]
       const full = body.guestKey as Role
       if (!ROLES.includes(full)) return [404]
       const role = body.viewAs ?? full
@@ -682,6 +684,7 @@ it.each(['{not json', 'null', '{"guestKey":"Other"}', '{"guestKey":"Other","toke
     sessionStorage.setItem('drift.offer', saved)
     vi.resetModules()
     expect((await import('@/store/authSlice')).useAuth.getState().offer).toBeNull()
+    expect(sessionStorage).toHaveLength(0)
   },
 )
 
@@ -741,4 +744,57 @@ it('says nothing in a room about damaged comments of this browser', async () => 
   expect(screen.queryByText(/were damaged/)).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Leave room' }))
   expect(await screen.findByText(/were damaged/)).toBeTruthy()
+})
+
+it('does not keep a saved offer when this browser has no room any more', async () => {
+  sessionStorage.setItem('drift.offer', JSON.stringify(entry('Other')))
+  vi.resetModules()
+  expect((await import('@/store/authSlice')).useAuth.getState().offer).toBeNull()
+  expect(sessionStorage).toHaveLength(0)
+})
+
+const openWithOffer = async (answer: () => Answer | Promise<Answer>) => {
+  room.first = ({ url, body }) =>
+    url === '/api/sessions' && (body as { guestKey: string }).guestKey === 'Other' ? answer() : null
+  saveAs('Lead')
+  useAuth.setState({ guestKey: 'Lead', savedRole: 'Lead' })
+  useAuth.getState().holdOffer(entry('Other'))
+  const user = open()
+  await user.click(await screen.findByRole('button', { name: 'Go to the other room' }))
+  return user
+}
+
+it('keeps the room of the lead when the other room has closed by now', async () => {
+  room.comments = [comment(1, 'x')]
+  await openWithOffer(() => [404])
+  expect(
+    await screen.findByText('The other room has closed. You are still in your own room.'),
+  ).toBeTruthy()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(savedGuest()).toMatchObject({ guestKey: 'Lead' })
+  expect(useAuth.getState()).toMatchObject({ guestKey: 'Lead', offer: null })
+  expect(sessionStorage).toHaveLength(0)
+  expect(actions(await row(1))).toContain('Delete')
+})
+
+it.each<[Answer, string]>([
+  [[500], 'Couldn’t open the other room. Try again.'],
+  [[429], 'Too many requests. Wait a minute, then try again.'],
+])('asks on when it can not tell whether the other room is there: %s', async (answer, words) => {
+  const answers = [answer]
+  const user = await openWithOffer(() => answers.pop() ?? [200, entry('Other')])
+  const dialog = screen.getByRole('alertdialog')
+  expect(await within(dialog).findByText(words)).toBeTruthy()
+  expect(savedGuest()).toMatchObject({ guestKey: 'Lead' })
+  await user.click(within(dialog).getByRole('button', { name: 'Go to the other room' }))
+  await waitFor(() => expect(savedGuest()).toMatchObject({ guestKey: 'Other' }))
+})
+
+it('stays when the lead chooses so while the other room is looked up', async () => {
+  const late = held()
+  const user = await openWithOffer(() => late.promise)
+  await user.click(screen.getByRole('button', { name: 'Stay in my room' }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  await act(async () => late.resolve([200, entry('Other')]))
+  expect(savedGuest()).toMatchObject({ guestKey: 'Lead' })
 })

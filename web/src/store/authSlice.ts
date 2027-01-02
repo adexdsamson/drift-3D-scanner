@@ -115,16 +115,20 @@ const NO_ROOM = {
   viewAs: undefined,
 }
 
-/** Null also without a room of their own, as there is nothing to lose then and nothing to ask. */
+/**
+ * The saved offer. One that can't be used is forgotten, as it has a key in it. Without a room of
+ * their own there is nothing to lose, and so nothing to ask.
+ */
 function readOffer(guestKey: string | null): GuestAnswer | null {
   try {
     const offer = JSON.parse(load(tab, OFFER_KEY) ?? 'null') as GuestAnswer | null
-    if (!guestKey || typeof offer?.guestKey !== 'string' || offer.guestKey === guestKey) return null
-    if (!ROLES.includes(offer.role) || !sessionOf(offer).roomId) return null
-    return offer
+    const isOther = typeof offer?.guestKey === 'string' && offer.guestKey !== guestKey
+    if (guestKey && isOther && ROLES.includes(offer.role) && sessionOf(offer).roomId) return offer
   } catch {
-    return null // Damaged.
+    // Damaged.
   }
+  save(tab, OFFER_KEY, null)
+  return null
 }
 
 /** What was saved by an earlier visit. */

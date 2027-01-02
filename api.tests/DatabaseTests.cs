@@ -143,7 +143,13 @@ public class DatabaseTests : IClassFixture<ApiFactory>
             KeyHash = Guid.NewGuid().ToString(),
         };
         var comment = NewComment(room.Id, guest.Id, room.NextCommentNumber);
-        comment.Replies.Add(new ReplyEntity { Text = "Agreed", AuthorName = guest.Name, CreatedAt = DateTimeOffset.UtcNow });
+        comment.Replies.Add(new ReplyEntity
+        {
+            Text = "Agreed",
+            AuthorId = guest.Id,
+            AuthorName = guest.Name,
+            CreatedAt = DateTimeOffset.UtcNow,
+        });
 
         db.Rooms.Add(room);
         db.Guests.Add(guest);

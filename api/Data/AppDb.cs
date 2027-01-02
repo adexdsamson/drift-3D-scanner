@@ -44,7 +44,9 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             // As for a comment. A guest is in one room only, so the author stands for the room too.
             reply.HasIndex(r => new { r.AuthorId, r.RequestId }).IsUnique();
             reply.Property(r => r.Text).HasMaxLength(CommentEntity.MaxTextLength);
-            reply.HasOne<Guest>().WithMany().HasForeignKey(r => r.AuthorId).OnDelete(DeleteBehavior.NoAction);
+            // Not NoAction as for a comment: PostgreSQL deletes a room's guests before the replies, and
+            // would refuse. Cascade does both.
+            reply.HasOne<Guest>().WithMany().HasForeignKey(r => r.AuthorId).OnDelete(DeleteBehavior.Cascade);
         });
 
         model.Entity<AuditEntry>().HasOne<Room>().WithMany().HasForeignKey(a => a.RoomId);
