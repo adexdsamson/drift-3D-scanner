@@ -156,8 +156,28 @@ it('shows a local file for viewing only, without the comments of the sample', as
   expect(screen.getByLabelText('scan of 1')).toBeTruthy()
   expect(pins()).toHaveLength(1)
   expect(screen.getByRole('complementary', { name: 'Comments' })).toBeTruthy()
-  expect(useViewer.getState().draft).toBeNull()
   expect(document.activeElement).toBe(button('Open file'))
+})
+
+it('keeps a comment that is being written while a local file is open, and posts it on the sample', async () => {
+  const { user, choose } = await start()
+  await user.click(button('Pick'))
+  await user.type(screen.getByLabelText('Comment'), 'Crack in the wall')
+  read.mockResolvedValue(scanOf(7))
+  await choose()
+  await screen.findByLabelText('scan of 7')
+  // Nothing of it shows over the file, and it can't be posted there.
+  expect(screen.queryByText(/^x 0\.00/)).toBeNull()
+  expect(screen.queryByText('+')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Post comment' })).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+
+  await user.click(button('Back to the sample'))
+  expect(screen.getByText('x 0.00, y 0.00, height 0.00 m')).toBeTruthy()
+  expect(screen.getByText('+')).toBeTruthy()
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('Crack in the wall')
+  await user.click(button('Post comment'))
+  expect(await screen.findByRole('button', { name: 'Comment 2, open: Crack in the wall' })).toBeTruthy()
 })
 
 it('says how many points of a big file it shows', async () => {

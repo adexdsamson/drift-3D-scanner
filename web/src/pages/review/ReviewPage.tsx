@@ -32,8 +32,8 @@ function Review({ sample }: { sample: Scan }) {
   const setQuery = useViewer((state) => state.setQuery)
   const sheetOpen = useViewer((state) => state.sheetOpen)
   const setSheetOpen = useViewer((state) => state.setSheetOpen)
-  const draftPoint = phone ? undefined : draft?.point
   const local = useViewer((state) => state.local)
+  const draftPoint = phone || local ? undefined : draft?.point
   const leaveScan = useViewer((state) => state.leaveScan)
   const file = useLocalFile()
   const scan = local?.scan ?? sample
