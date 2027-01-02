@@ -6,6 +6,34 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="data:," />
     <title>Drift</title>
+    <script>
+      // The app can't show its own error page when a part of it doesn't load. Before the other
+      // scripts, and with system colours, because nothing else may have loaded.
+      addEventListener(
+        'error',
+        ({ target }) => {
+          if (!(target instanceof Element) || !target.matches('script, link[rel=modulepreload]')) return
+          const show = () => {
+            const root = document.getElementById('root')
+            if (root.hasChildNodes()) return // the app is there, or this message
+            const box = document.createElement('div')
+            box.setAttribute('role', 'alert')
+            box.style.cssText =
+              'position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;padding:16px;font:16px system-ui,sans-serif;background:Canvas;color:CanvasText'
+            const button = document.createElement('button')
+            button.textContent = 'Reload'
+            button.style.cssText =
+              'min-height:44px;padding:0 20px;font:inherit;cursor:pointer;border:1px solid;border-radius:12px;background:ButtonFace;color:ButtonText'
+            button.addEventListener('click', () => location.reload())
+            box.append('Drift couldn’t load. Reload the page.', button)
+            root.append(box) // the app replaces it if it starts after all
+          }
+          if (document.readyState === 'loading') addEventListener('DOMContentLoaded', show)
+          else show()
+        },
+        true, // these errors don't bubble
+      )
+    </script>
   </head>
   <body>
     <div id="root"></div>

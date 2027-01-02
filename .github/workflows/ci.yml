@@ -143,11 +143,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The host builds web/ itself and publishes web/dist. This job only tells it to, after the checks
-  # and the browser test pass for this commit. Without the secret, it only says that nothing was
-  # deployed.
+  # The host builds web/ itself and publishes web/dist. This job only tells it to, after all
+  # the checks pass for this commit. Without the secret, it only says that nothing was deployed.
   deploy-web:
-    needs: [check, e2e]
+    needs: [check, test, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -163,10 +162,10 @@ jobs:
         if: env.DEPLOY_HOOK_URL == ''
         run: echo "DEPLOY_HOOK_URL is not set, so nothing was deployed."
 
-  # Render builds api/Dockerfile itself (render.yaml). This job only tells it to, after the checks
-  # pass. Without the secret, it only says that nothing was deployed.
+  # Render builds api/Dockerfile itself (render.yaml). This job only tells it to, after all
+  # the checks pass for this commit. Without the secret, it only says that nothing was deployed.
   deploy-api:
-    needs: [test, e2e]
+    needs: [check, test, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

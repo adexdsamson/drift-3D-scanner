@@ -182,9 +182,9 @@ python3 -m pytest scripts
 ## Deploy
 
 A push to `main` runs the checks in `.github/workflows/ci.yml`, and then asks the hosts to deploy that
-commit. Both deploys wait for the browser test. The web app also waits for its own checks, and the API
-for `dotnet test`. The two deploys don't wait for each other. A pull request never deploys. Until the
-secrets below exist, nothing is deployed and the workflow still passes.
+commit. Each deploy waits for all of them: the web app's checks, `dotnet test` and the browser test. The
+two deploys don't wait for each other. A pull request never deploys. Until the secrets below exist,
+nothing is deployed and the workflow still passes.
 
 ### The first time
 
