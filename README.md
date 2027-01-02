@@ -36,7 +36,7 @@ npm run dev
 ```
 
 Checks: `npm test`, `npm run lint` and `npm run build`. The workflow in
-`.github/workflows/web.yml` runs them, and the script tests, on every push and pull request.
+`.github/workflows/ci.yml` runs them, and the script tests, on every push and pull request.
 
 `npm ci` also downloads the Cypress program, which only the browser test below needs. To skip it,
 set the environment variable `CYPRESS_INSTALL_BINARY=0`.
@@ -93,6 +93,8 @@ Limits, to keep a public demo small:
 
 An IPv6 network (/64) counts as one address. For the limit on new rooms, each room has a hash of
 the address that started it, made with `TokenKey` and the date. The address itself is not stored.
+The hash is kept as long as the room and deleted with it, after 7 days without activity. A room that
+stays in use has no end date, so its hash has none either.
 
 ## Test it in a browser
 
@@ -108,7 +110,7 @@ It makes one new room in the API's database each time, so it can run 10 times a 
 API. If you start the API again without a `TokenKey`, as above, it counts from 0. If you run the
 test again at once, it can reach the limit of 60 requests a minute, so wait a minute first.
 
-The workflow in `.github/workflows/api.yml` runs `dotnet test` and this test on every push and
+The workflow in `.github/workflows/ci.yml` runs `dotnet test` and this test on every push and
 pull request, with its own PostgreSQL, the built web app and the API in production mode.
 
 ## Search the comments
@@ -179,9 +181,10 @@ python3 -m pytest scripts
 
 ## Deploy
 
-A push to `main` that passes the checks asks the hosts to deploy that commit: `web.yml` for the web
-app and `api.yml` for the API. They run side by side, so neither waits for the checks of the other.
-Until the secrets below exist, nothing is deployed and the workflows still pass.
+A push to `main` runs the checks in `.github/workflows/ci.yml`, and then asks the hosts to deploy that
+commit. Both deploys wait for the browser test. The web app also waits for its own checks, and the API
+for `dotnet test`. The two deploys don't wait for each other. A pull request never deploys. Until the
+secrets below exist, nothing is deployed and the workflow still passes.
 
 ### The first time
 
@@ -205,12 +208,12 @@ The site needs the address of the API, and the API needs the address of the site
    of one address.
 6. **Turn on the deploys**: copy the deploy hook URL of each service, and save them as the
    repository secrets `DEPLOY_HOOK_URL` (the site) and `API_DEPLOY_HOOK_URL` (the API). Never commit
-   them. From the next push to `main`, the workflows start the deploys.
+   them. From the next push to `main`, the workflow starts the deploys.
 
 If the address of the site changes, change `SiteUrl`. If the address of the API changes, do steps 3
 and 4 again.
 
-Each workflow adds `&ref=<commit>` to its URL, so the host must give a hook URL that already
+The workflow adds `&ref=<commit>` to its URL, so the host must give a hook URL that already
 has a query string and accepts `ref`.
 A green deploy step only means that the host accepted the request. Check on the host that the
 build finished.

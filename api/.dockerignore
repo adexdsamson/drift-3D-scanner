@@ -1,2 +1,5 @@
 bin/
 obj/
+# Settings of a developer's machine. On the host they come from the environment.
+**/.env*
+appsettings.Development.json

@@ -41,7 +41,12 @@ const savedGuest = () =>
 function pickSpot() {
   cy.get('button[aria-label^="Comment "][aria-pressed]:visible', OPENING)
   scan().focus()
-  scan().trigger('keydown', { key: 'Enter', force: true })
+  scan().then(([view]) => {
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    view.dispatchEvent(enter)
+    // Or a check that nothing opened would prove nothing.
+    expect(enter.defaultPrevented, 'the scan used the key').to.equal(true)
+  })
 }
 
 /** Makes a link in the open room. It is not the link in `other`, which shows before it. */
@@ -91,6 +96,7 @@ describe('Shared review', () => {
           cy.log('**Reviewer: join and add a comment**')
           openAs(null, reviewerLink)
           cy.location('search').should('equal', '')
+          scan().should('have.attr', 'aria-label').and('include', 'Enter pins a comment')
           pickSpot()
           draft().type(CRACK)
           cy.contains('button', 'Post comment').click()
@@ -113,7 +119,9 @@ describe('Shared review', () => {
           openAs(null, viewerLink)
           row(4, NEWS).should('contain.text', CRACK).contains('span', /^Resolved$/)
           cy.contains('To add one, ask the lead for a reviewer link.')
+          scan().should('have.attr', 'aria-label').and('not.include', 'Enter pins a comment')
           pickSpot()
+          cy.wait(1000) // "not.exist" is true at once, so give a draft the time to open
           draft().should('not.exist')
           cy.contains('button', /^(Reply|Resolve|Reopen|Edit|Delete|Invite|Post comment)$/).should(
             'not.exist',
