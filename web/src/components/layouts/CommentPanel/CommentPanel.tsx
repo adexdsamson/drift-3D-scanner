@@ -31,6 +31,7 @@ const NONE: Comment[] = []
 
 const SEARCHED_BY = {
   meaning: 'Closest in meaning first.',
+  'last meaning': 'Searching by meaning…',
   'words for now': 'Matching words. Getting ready to search by meaning…',
   words: 'Matching words only. Search by meaning isn’t available now.',
 }

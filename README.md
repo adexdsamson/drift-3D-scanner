@@ -125,7 +125,8 @@ they use the same words. It shows all of them, and the pins on the scan do not c
   huggingface.co, which sends the browser to its file host (such as `us.aws.cdn.hf.co`), and the program that runs it (about 15 MB, or 4 MB if the host compresses it) from
   this site. Without a search, neither is downloaded. The browser normally keeps both.
 - Until the model is ready, and when it can't be loaded, search shows only the comments that have all
-  of your words in their text or replies.
+  of your words in their text or replies. A download that brings nothing for a minute counts as
+  failed. A slow one may go on.
 
 The model's version is fixed in `web/src/lib/search/embed.worker.ts`. The automatic tests use a
 stand-in for the model, so check the real one by hand after a change to it:
@@ -142,7 +143,8 @@ If the app says that search by meaning isn't available, look at the requests to 
 its file host in the browser's network tools.
 
 In `web/package.json`, `overrides` replaces `onnxruntime-node` with a small package. Only Node needs
-the real one, and on Linux its install script downloads large graphics card files.
+the real one, and on Linux its install script downloads large graphics card files. Its version must be
+the one that `@huggingface/transformers` asks for. A test fails if an update makes them different.
 
 ## Open your own scan
 

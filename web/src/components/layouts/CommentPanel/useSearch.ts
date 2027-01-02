@@ -7,14 +7,16 @@ import type { Comment } from '@/types/comment'
 /** Waits for a pause in typing. */
 const PAUSE = 300
 
+type Order = { of: string; byId: Map<string, number> }
+
 /**
  * What the search box finds. By words at once, and by meaning as soon as the model is ready.
  * Without the model it stays with words.
  */
 export function useSearch(comments: Comment[]) {
   const text = useViewer((state) => state.query).trim()
-  /** The place of each comment, by id. */
-  const [places, setPlaces] = useState<Map<string, number> | 'failed' | null>(null)
+  /** The place of each comment, by id, and the text it is for. */
+  const [places, setPlaces] = useState<Order | 'failed' | null>(null)
   if (!text && places) setPlaces(null)
 
   useEffect(() => {
@@ -22,7 +24,7 @@ export function useSearch(comments: Comment[]) {
     let stale = false
     const timer = setTimeout(async () => {
       const next = await rank(text, comments, embed).then(
-        (ranked) => new Map(ranked.map(({ id }, place) => [id, place])),
+        (ranked) => ({ of: text, byId: new Map(ranked.map(({ id }, place) => [id, place])) }),
         () => 'failed' as const,
       )
       if (!stale) setPlaces(next)
@@ -34,11 +36,12 @@ export function useSearch(comments: Comment[]) {
   }, [text, comments])
 
   if (!text) return null
-  if (places instanceof Map) {
+  if (places && places !== 'failed') {
     // The last order stays until the next one is ready. A comment that is new goes last.
-    const placeOf = ({ id }: Comment) => places.get(id) ?? places.size
+    const placeOf = ({ id }: Comment) => places.byId.get(id) ?? places.byId.size
     const found = [...comments].sort((a, b) => placeOf(a) - placeOf(b))
-    return { text, found, by: 'meaning' as const }
+    const by = places.of === text ? ('meaning' as const) : ('last meaning' as const)
+    return { text, found, by }
   }
   const found = comments.filter((comment) => mentions(comment, text))
   return { text, found, by: places ? ('words' as const) : ('words for now' as const) }
