@@ -1,6 +1,6 @@
 import type { Scan } from '@/types/scan'
 import type { Answer } from './localFile.worker'
-import { ScanError, UNREADABLE } from './scanError'
+import { NO_READER, ScanError, UNREADABLE } from './scanError'
 
 export { ScanError }
 
@@ -19,9 +19,9 @@ export async function openLocalScan(file: File, signal?: AbortSignal): Promise<S
   try {
     return await new Promise<Scan>((resolve, reject) => {
       signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
-      const fail = () => reject(new ScanError(UNREADABLE))
-      worker.onerror = fail
-      worker.onmessageerror = fail
+      // The worker catches what goes wrong in a file, so this means that it did not start.
+      worker.onerror = () => reject(new ScanError(NO_READER))
+      worker.onmessageerror = () => reject(new ScanError(UNREADABLE))
       worker.onmessage = ({ data }: MessageEvent<Answer>) => {
         if ('scan' in data) resolve(data.scan)
         else reject(new ScanError(data.problem))

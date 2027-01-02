@@ -149,6 +149,21 @@ the real one, and on Linux its install script downloads large graphics card file
 "Open file" reads LAS and LAZ files up to version 1.4 and 500 MB. The file stays on your
 computer. Files with more than 2,000,000 points are thinned. Comments are only for the sample.
 
+COPC files are LAZ files with blocks of different sizes, which the decoder can't follow. The app
+says so and asks for plain LAS or LAZ.
+
+Tried by hand in Chromium on Linux on 2027-01-02, with invented points:
+
+| File | Result |
+|---|---|
+| LAS 1.2, 280 MB, 8.2 million points | opens in about 2 s |
+| LAS 1.4 without compression, 489 MB, 16.3 million points | opens in about 2 s |
+| LAZ 1.4, 390 MB, 42 million points | opens in about 27 s |
+| LAS and LAZ 1.4 with 1,512 extra bytes in each point | both open |
+| COPC, 3 million points in 9 blocks, made with lazrs | the message above |
+
+Not tried: a COPC file from another program, other browsers, and a computer with little memory.
+
 The small test files come from `scripts/make_las_fixtures.py` (needs numpy, laspy and lazrs).
 
 ## Prepare a scan
