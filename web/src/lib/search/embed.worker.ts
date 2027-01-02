@@ -30,7 +30,8 @@ const model = pipeline('feature-extraction', MODEL, {
   dtype: 'q8',
   device: 'wasm',
 })
-model.catch(() => {}) // each question reports it
+// Ready is a sign of life too, so the first batch gets all of the time. Each question reports a failure.
+model.then(working, () => {})
 
 const known = new Map<string, number[]>()
 

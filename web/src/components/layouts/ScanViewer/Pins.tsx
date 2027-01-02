@@ -82,7 +82,7 @@ export function Pins({ comments, selectedId, draft, onSelect }: PinsProps) {
             {/* Takes the press that closes the list, or the scan would start a comment there. */}
             <div
               data-slot="pin-list-cover"
-              className="fixed inset-0 z-20"
+              className="fixed inset-0 z-20 touch-none"
               onWheel={() => setChoice(null)}
             />
           </Popover.Portal>

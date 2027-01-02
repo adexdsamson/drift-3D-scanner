@@ -112,6 +112,7 @@ it('closes the list on a press or the wheel anywhere else, which the scan does n
   show([comment(1, 0), comment(2, 0.1)])
   const cover = () => document.querySelector('[data-slot="pin-list-cover"]')!
   click(2, 401)
+  expect(cover().classList).toContain('touch-none') // or a pinch on it would zoom the page
   await userEvent.click(cover())
   await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(cover()).toBeNull()
