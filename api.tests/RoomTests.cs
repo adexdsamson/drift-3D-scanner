@@ -160,7 +160,6 @@ public class RoomTests(ApiFactory api) : IClassFixture<ApiFactory>
     [InlineData("Viewer", "Lead", "Viewer")]
     [InlineData("Viewer", "Reviewer", "Viewer")]
     [InlineData("Reviewer", "Lead", "Reviewer")]
-    [InlineData("Reviewer", "Reviewer, Lead", "Reviewer")] // .NET reads this as the number 3.
     public async Task ViewAs_cannot_raise_role(string actual, string viewAs, string expected)
     {
         var lead = await client.CreateRoom();
@@ -170,6 +169,22 @@ public class RoomTests(ApiFactory api) : IClassFixture<ApiFactory>
 
         Assert.Equal(expected, session.Role);
         Assert.Equal(expected, RoomClient.Claim(session.Token, "role"));
+    }
+
+    [Theory]
+    [InlineData("Reviewer, Lead")] // .NET can read this as the number 3.
+    [InlineData("viewer")]
+    [InlineData(" Viewer ")]
+    [InlineData("")]
+    [InlineData("0")]
+    [InlineData(0)]
+    public async Task ViewAs_that_is_not_exactly_a_role_is_400(object viewAs)
+    {
+        var lead = await client.CreateRoom();
+
+        var response = await client.Post("/api/sessions", new { guestKey = lead.GuestKey, viewAs });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
@@ -208,6 +223,9 @@ public class RoomTests(ApiFactory api) : IClassFixture<ApiFactory>
     [InlineData("Lead")]
     [InlineData("Reviewer, Lead")]
     [InlineData("-1")]
+    [InlineData("viewer")]
+    [InlineData(" Viewer ")]
+    [InlineData("Viewer,Reviewer")]
     [InlineData(1)]
     [InlineData("Owner")]
     [InlineData(null)]
