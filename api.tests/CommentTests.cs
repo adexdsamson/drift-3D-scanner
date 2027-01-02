@@ -164,6 +164,45 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
     }
 
     [Theory]
+    [InlineData("POST", "", """{"text":"Hi","point":[1,2,3],"camera":{"position":[1,2,3],"target":[1,2,3]}}""")]
+    [InlineData("POST", "/{id}/replies", """{"text":"Hi"}""")]
+    [InlineData("PATCH", "/{id}", """{"text":"Changed"}""")]
+    [InlineData("PATCH", "/{id}", """{"status":"resolved"}""")]
+    [InlineData("DELETE", "/{id}", null)]
+    public async Task Lead_who_views_as_viewer_can_only_read(string method, string path, string? json)
+    {
+        var lead = await real.CreateRoom();
+        await Add(lead.Token, "From the lead");
+        var own = (await List(lead.Token))[^1];
+        path = "/api/comments" + path.Replace("{id}", own.Id.ToString());
+        var asViewer = (await real.StartSession(lead.GuestKey, "Viewer")).Token;
+
+        var refused = await real.Send(new HttpMethod(method), path, asViewer, Json(json));
+
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equivalent(own, (await List(asViewer))[^1], strict: true);
+        Assert.Equal("added", Assert.Single(await History(asViewer)).Action);
+        // The lead's own token still works.
+        Assert.True((await real.Send(new HttpMethod(method), path, lead.Token, Json(json))).IsSuccessStatusCode);
+    }
+
+    [Fact]
+    public async Task Lead_who_views_as_reviewer_has_the_rights_of_a_reviewer()
+    {
+        var lead = await real.CreateRoom();
+        var sample = (await List(lead.Token))[0];
+        var asReviewer = (await real.StartSession(lead.GuestKey, "Reviewer")).Token;
+
+        var added = await real.Post("/api/comments", NewComment(), asReviewer);
+        var resolved = await real.Send(HttpMethod.Patch, $"/api/comments/{sample.Id}", asReviewer, new { status = "resolved" });
+        var deleted = await real.Send(HttpMethod.Delete, $"/api/comments/{sample.Id}", asReviewer);
+
+        Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, resolved.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, deleted.StatusCode);
+    }
+
+    [Theory]
     [InlineData("CanAdd", "POST", "", """{"text":"Hi","point":[1,2,3],"camera":{"position":[1,2,3],"target":[1,2,3]}}""")]
     [InlineData("CanAdd", "POST", "/{id}/replies", """{"text":"Hi"}""")]
     [InlineData("CanEditText", "PATCH", "/{id}", """{"text":"Hi"}""")]
@@ -314,6 +353,12 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
     [Theory]
     [InlineData("""{"status":"closed"}""")]
     [InlineData("""{"status":1}""")]
+    [InlineData("""{"status":"1"}""")]
+    [InlineData("""{"status":""}""")]
+    [InlineData("""{"status":"OPEN"}""")]
+    [InlineData("""{"status":" resolved "}""")]
+    [InlineData("""{"status":"open,resolved"}""")]
+    [InlineData("""{"status":"\ud800"}""")] // Half of a character.
     [InlineData("{}")]
     public async Task Bad_change_is_400(string json)
     {
@@ -604,17 +649,38 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
     }
 
     [Fact]
-    public async Task History_at_the_same_moment_has_the_newest_id_first()
+    public async Task History_at_the_same_moment_has_the_last_saved_first()
     {
         var token = (await client.CreateRoom()).Token;
         var at = DateTimeOffset.UtcNow;
+        // The newest id is saved first, so the ids can't give the order.
+        Guid[] ids = [.. Enumerable.Range(1, 5).Select(i => Guid.CreateVersion7(at.AddSeconds(-i)))];
         await using var db = api.OpenDb();
-        Guid[] ids = [.. Enumerable.Range(1, 5).Select(i => Guid.CreateVersion7(at.AddSeconds(i)))];
         foreach (var id in ids)
+        {
             db.AuditEntries.Add(new AuditEntry { Id = id, RoomId = RoomId(token), GuestName = "Guest", Action = "added", At = at });
-        await db.SaveChangesAsync(cancel);
+            await db.SaveChangesAsync(cancel);
+        }
 
         Assert.Equal(ids.Reverse(), (await History(token)).Select(h => h.Id));
+    }
+
+    [Fact]
+    public async Task Text_and_status_changed_together_are_in_history_in_that_order()
+    {
+        // With a stopped clock both lines have the same time. Many, because a wrong order can be right by chance.
+        await using var stopped = new ApiFactory { Clock = new StoppedClock(DateTimeOffset.UtcNow) };
+        var http = new RoomClient(stopped.CreateClient());
+        var token = (await http.CreateRoom()).Token;
+        var comment = await RoomClient.Read<CommentJson>(await http.Post("/api/comments", NewComment(), token));
+
+        for (var i = 0; i < 10; i++)
+            await http.Send(HttpMethod.Patch, $"/api/comments/{comment.Id}", token,
+                new { text = $"Text {i}", status = i % 2 == 0 ? "resolved" : "open" });
+
+        var history = await RoomClient.Read<HistoryJson[]>(await http.Send(HttpMethod.Get, "/api/history", token));
+        string[] twoRounds = ["reopened", "edited", "resolved", "edited"];
+        Assert.Equal([.. Enumerable.Repeat(twoRounds, 5).SelectMany(x => x), "added"], history.Select(h => h.Action));
     }
 
     [Theory]

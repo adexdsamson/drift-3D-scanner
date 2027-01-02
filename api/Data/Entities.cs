@@ -108,4 +108,7 @@ public class AuditEntry
     /// <summary>That comment's number, to show also after it is deleted.</summary>
     public int? CommentNumber { get; set; }
     public DateTimeOffset At { get; set; }
+
+    /// <summary>The database counts up for each new line, so it orders lines with the same time.</summary>
+    public long Sequence { get; private set; }
 }

@@ -115,6 +115,31 @@ public class DatabaseTests : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task History_from_before_the_sequence_stays_and_new_lines_come_after_it()
+    {
+        await using var old = new ApiFactory(); // Not started, so its database does not exist yet.
+        await using var db = old.OpenDb();
+        await db.GetService<IMigrator>().MigrateAsync("RequestId", cancel);
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            INSERT INTO "Rooms" ("Id", "CreatedAt", "LastActiveAt", "NextCommentNumber")
+                VALUES ('00000000-0000-0000-0000-000000000001', now(), now(), 1);
+            INSERT INTO "AuditEntries" ("Id", "RoomId", "GuestName", "Action", "At")
+                SELECT gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Slate 200', 'old', now()
+                FROM generate_series(1, 3);
+            """, cancel);
+
+        await db.Database.MigrateAsync(cancel);
+        var before = await db.AuditEntries.AsNoTracking().ToListAsync(cancel);
+        var added = new AuditEntry { RoomId = before[0].RoomId, GuestName = "Slate 200", Action = "new", At = before[0].At };
+        db.AuditEntries.Add(added);
+        await db.SaveChangesAsync(cancel);
+
+        Assert.Equal(3, before.Select(a => a.Sequence).Distinct().Count());
+        Assert.True(added.Sequence > before.Max(a => a.Sequence));
+    }
+
+    [Fact]
     public async Task Deleting_a_room_deletes_everything_in_it()
     {
         var comment = await AddRoomWithComment();

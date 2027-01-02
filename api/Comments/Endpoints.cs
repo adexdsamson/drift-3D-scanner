@@ -135,6 +135,8 @@ public static class CommentEndpoints
         {
             comment.Text = text;
             AddHistory(db, comment, guestName, "edited", clock);
+            // Two lines saved together get their Sequence in any order, so save this one first.
+            if (status is not null) await db.SaveChangesAsync(cancel);
         }
         if (status is not null && status != comment.Status)
         {
@@ -218,7 +220,7 @@ public static class CommentEndpoints
 
         var entries = await db.AuditEntries
             .Where(a => a.RoomId == actor.RoomId)
-            .OrderByDescending(a => a.At).ThenByDescending(a => a.Id)
+            .OrderByDescending(a => a.At).ThenByDescending(a => a.Sequence)
             .Take(HistoryLength)
             .Select(a => new HistoryEntry(a.Id, a.GuestName, a.Action, a.CommentId, a.CommentNumber, a.At))
             .ToListAsync(cancel);
@@ -253,7 +255,7 @@ public static class CommentEndpoints
         await db.SaveChangesAsync(cancel);
         await db.AuditEntries
             .Where(a => a.RoomId == roomId)
-            .OrderByDescending(a => a.At).ThenByDescending(a => a.Id)
+            .OrderByDescending(a => a.At).ThenByDescending(a => a.Sequence)
             .Skip(HistoryPerRoom)
             .ExecuteDeleteAsync(cancel);
     }

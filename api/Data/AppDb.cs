@@ -49,6 +49,10 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             reply.HasOne<Guest>().WithMany().HasForeignKey(r => r.AuthorId).OnDelete(DeleteBehavior.Cascade);
         });
 
-        model.Entity<AuditEntry>().HasOne<Room>().WithMany().HasForeignKey(a => a.RoomId);
+        model.Entity<AuditEntry>(entry =>
+        {
+            entry.Property(a => a.Sequence).UseIdentityAlwaysColumn();
+            entry.HasOne<Room>().WithMany().HasForeignKey(a => a.RoomId);
+        });
     }
 }
