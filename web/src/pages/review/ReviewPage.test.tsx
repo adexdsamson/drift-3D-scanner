@@ -39,15 +39,19 @@ vi.mock('@/components/layouts/ScanViewer/ScanView', () => ({
   ScanView: ({
     scan,
     onPick,
+    insetBottom,
     children,
+    ref,
   }: {
     scan: Scan
+    insetBottom: number
+    ref: React.Ref<HTMLDivElement>
     onPick?: (point: Vec3, camera: CameraPose) => void
     children: React.ReactNode
   }) => {
     if (scan.count === broken) throw new Error('Secret detail')
     return (
-      <div aria-label={`scan of ${scan.count}`}>
+      <div ref={ref} tabIndex={-1} aria-label={`scan of ${scan.count}`} data-inset-bottom={insetBottom}>
         {onPick && <button onClick={() => onPick([0, 0, 0], camera)}>Pick</button>}
         {children}
       </div>
@@ -203,6 +207,7 @@ it('can still stop reading when the window gets as narrow as a phone', async () 
   await user.click(button('Cancel'))
   expect(read.mock.calls[0][1]?.aborted).toBe(true)
   expect(screen.queryByRole('button', { name: 'Open file' })).toBeNull()
+  expect(document.activeElement).toBe(screen.getByLabelText('scan of 1'))
 })
 
 it('stops reading when the page is left', async () => {
@@ -222,6 +227,23 @@ it('has no comments over a local file on a phone, and a way back', async () => {
   expect(screen.queryByRole('button', { name: /^Comments/ })).toBeNull()
   await user.click(button('Back to the sample'))
   expect(pins()).toHaveLength(1)
+  expect(document.activeElement).toBe(screen.getByLabelText('scan of 1'))
+})
+
+it('is for viewing only on a phone, and a pin opens its comment clear of the sheet', async () => {
+  phone = true
+  const { user } = await start()
+  const scan = screen.getByLabelText('scan of 1')
+  for (const name of ['Pick', 'Reset view', 'Open file', 'Reply', 'Resolve', 'Edit', 'Delete']) {
+    expect(screen.queryByRole('button', { name })).toBeNull()
+  }
+  expect(scan.dataset.insetBottom).toBe('68')
+  await user.click(pins()[0])
+  expect(useViewer.getState()).toMatchObject({
+    sheetOpen: true,
+    focus: { position: camera.position, target: [0, 0, 0] },
+  })
+  expect(Number(scan.dataset.insetBottom)).toBeCloseTo(window.innerHeight * 0.6)
 })
 
 it('does not fly to an old comment when the page opens again', async () => {

@@ -28,8 +28,11 @@ type ViewerState = {
   /** The chosen comment. A new object each time one is chosen. */
   selection: { id: string } | null
   select: (id: string) => void
-  /** Choose a comment and fly to where it was written. */
-  showComment: (comment: Comment) => void
+  /**
+   * Choose a comment and fly to where it was written. With `centred`, look straight at its point:
+   * it can be out of view on a phone, which shows less than the screen it was written on.
+   */
+  showComment: (comment: Comment, centred?: boolean) => void
   /** What people search the comments for. */
   query: string
   setQuery: (query: string) => void
@@ -60,8 +63,13 @@ export const useViewer = create<ViewerState>()((set) => ({
   setSheetOpen: (sheetOpen) => set({ sheetOpen }),
   selection: null,
   select: (id) => set({ selection: { id } }),
-  showComment: ({ id, camera }) =>
-    set({ selection: { id }, focus: { ...camera }, panelOpen: true, panelTab: 'comments' }),
+  showComment: ({ id, camera, point }, centred = false) =>
+    set({
+      selection: { id },
+      focus: centred ? { ...camera, target: point } : { ...camera },
+      panelOpen: true,
+      panelTab: 'comments',
+    }),
   query: '',
   setQuery: (query) => set({ query }),
   draft: null,

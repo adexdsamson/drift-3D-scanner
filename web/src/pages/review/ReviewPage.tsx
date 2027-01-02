@@ -12,7 +12,9 @@ import { useHasRoomControls } from '@/components/layouts/RoomControls/useHasRoom
 import { Button } from '@/components/ui/button'
 import { useAuthentication } from '@/hooks/useAuthentication'
 import { useIsPhone } from '@/hooks/useIsPhone'
+import { useWindowHeight } from '@/hooks/useWindowHeight'
 import { Toaster } from '@/hooks/useToaster'
+import { openSheetInset } from '@/lib/sheet'
 import { useAccess } from '@/services/comments/access'
 import { CommentsProvider } from '@/services/comments/CommentsProvider'
 import { useComments } from '@/services/comments/hooks'
@@ -26,6 +28,7 @@ function Review({ sample }: { sample: Scan }) {
   const comments = useComments().data ?? []
   const { pointSize, focus, panelOpen, selection, showComment, draft, startDraft } = useViewer()
   const setQuery = useViewer((state) => state.setQuery)
+  const sheetOpen = useViewer((state) => state.sheetOpen)
   const setSheetOpen = useViewer((state) => state.setSheetOpen)
   const draftPoint = phone ? undefined : draft?.point
   const local = useViewer((state) => state.local)
@@ -38,7 +41,8 @@ function Review({ sample }: { sample: Scan }) {
   const canAdd = useAccess().add && canComment
   const lowered = useHasRoomControls()
   const insetRight = panelOpen && canComment ? PANEL_INSET : 0
-  const insetBottom = phone && !local ? SHEET_INSET : 0
+  const sheetInset = openSheetInset(useWindowHeight())
+  const insetBottom = phone && !local ? (sheetOpen ? sheetInset : SHEET_INSET) : 0
 
   // Or the page would fly to an old comment when it opens again.
   useEffect(() => leaveScan, [leaveScan])
@@ -67,7 +71,7 @@ function Review({ sample }: { sample: Scan }) {
               draft={draftPoint}
               onSelect={(comment) => {
                 setQuery('') // or its row can be out of the results
-                showComment(comment)
+                showComment(comment, phone)
                 if (phone) setSheetOpen(true) // or its words stay out of sight
               }}
             />
@@ -90,6 +94,7 @@ function Review({ sample }: { sample: Scan }) {
           legendOnly={phone}
           file={file}
           onReset={() => view.current?.resetView()}
+          onFileGone={() => view.current?.focus()}
         />
       )}
       {/* Hidden, not removed, so that a narrower window or a local file does not lose a reply. */}

@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type { PointerEvent } from 'react'
 import { restsOpen } from '@/lib/sheet'
 import { useComments } from '@/services/comments/hooks'
@@ -34,6 +34,9 @@ export function CommentSheet() {
   const setOpen = useViewer((state) => state.setSheetOpen)
   const selection = useViewer((state) => state.selection)
   const showComment = useViewer((state) => state.showComment)
+
+  // Or it would be open when a wide window gets narrow again.
+  useEffect(() => () => setOpen(false), [setOpen])
 
   const travel = () => sheet.current!.offsetHeight - SHEET_INSET
 
@@ -86,7 +89,7 @@ export function CommentSheet() {
     <section
       ref={sheet}
       aria-label="Comments"
-      className="material absolute inset-x-0 bottom-0 flex h-[min(520px,75dvh)] flex-col rounded-b-none transition-transform duration-[360ms] ease-[cubic-bezier(.32,.72,0,1)] data-[open=false]:[transform:translateY(calc(100%-68px))] motion-reduce:transition-none"
+      className="material absolute inset-x-0 bottom-0 flex h-[min(520px,60dvh)] flex-col rounded-b-none transition-transform duration-[360ms] ease-[cubic-bezier(.32,.72,0,1)] data-[open=false]:[transform:translateY(calc(100%-68px))] motion-reduce:transition-none"
       data-open={open}
     >
       <button
@@ -118,7 +121,7 @@ export function CommentSheet() {
               comment={comment}
               selection={selection?.id === comment.id ? selection : null}
               onShow={() => {
-                showComment(comment)
+                showComment(comment, true)
                 setOpen(false)
               }}
             />

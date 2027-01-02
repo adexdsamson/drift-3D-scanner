@@ -8,3 +8,6 @@ const CARRY = 300
 export function restsOpen(offset: number, speed: number, travel: number) {
   return offset + speed * CARRY < travel / 2
 }
+
+/** How much an open sheet covers, on a screen of this height. The same as the class of CommentSheet. */
+export const openSheetInset = (height: number) => Math.min(520, height * 0.6)
