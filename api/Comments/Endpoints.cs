@@ -7,10 +7,11 @@ using Microsoft.EntityFrameworkCore;
 namespace Drift.Api.Comments;
 
 // What the web app sends. In CommentPatch, a value that is left out does not change.
+// With the same RequestId again, the same person gets what the first request made.
 public record Camera(double[] Position, double[] Target);
-public record NewComment(string Text, double[] Point, Camera Camera);
+public record NewComment(string Text, double[] Point, Camera Camera, Guid? RequestId = null);
 public record CommentPatch(string? Text = null, CommentStatus? Status = null);
-public record NewReply(string Text);
+public record NewReply(string Text, Guid? RequestId = null);
 
 // What it gets back. Comment and Reply have the shape of web/src/types/comment.ts.
 public record Reply(Guid Id, string Text, string AuthorName, DateTimeOffset CreatedAt);
@@ -74,7 +75,15 @@ public static class CommentEndpoints
         await using var transaction = await db.Database.BeginTransactionAsync(cancel);
         if (!await RoomEndpoints.KeepActive(db, actor.RoomId, clock, cancel)) return Results.NotFound();
 
-        // The room is locked now, so nobody else can add a comment between this count and the commit.
+        // The room is locked now. An earlier request with this id has ended, and nobody else can add a
+        // comment between the count below and the commit.
+        if (request.RequestId is { } requestId)
+        {
+            var made = await db.Comments.Include(c => c.Replies).SingleOrDefaultAsync(
+                c => c.RoomId == actor.RoomId && c.AuthorId == actor.GuestId && c.RequestId == requestId, cancel);
+            if (made is not null) return Results.Ok(ToJson(made));
+        }
+
         if (await db.Comments.CountAsync(c => c.RoomId == actor.RoomId, cancel) >= CommentsPerRoom)
             return Results.Problem("This room is full at 100 comments.", statusCode: StatusCodes.Status409Conflict);
 
@@ -91,6 +100,7 @@ public static class CommentEndpoints
             AuthorId = actor.GuestId,
             AuthorName = await GuestName(db, actor, cancel),
             CreatedAt = clock.GetUtcNow(),
+            RequestId = request.RequestId,
         };
         room.NextCommentNumber++;
         db.Comments.Add(comment); // This also gives it an Id.
@@ -170,6 +180,16 @@ public static class CommentEndpoints
         if (comment is null) return Results.NotFound();
         if (!permissions.CanAdd(actor)) return Results.Forbid();
 
+        if (request.RequestId is { } requestId)
+        {
+            var made = await db.Replies.SingleOrDefaultAsync(
+                r => r.AuthorId == actor.GuestId && r.RequestId == requestId, cancel);
+            if (made is not null)
+                return made.CommentId == comment.Id
+                    ? Results.Ok(ToJson(made))
+                    : Results.Problem("This request id belongs to another reply.", statusCode: StatusCodes.Status400BadRequest);
+        }
+
         // The replies were read after the room was locked, so nobody else can add one before the commit.
         if (comment.Replies.Count >= RepliesPerComment)
             return Results.Problem("This comment is full at 50 replies.", statusCode: StatusCodes.Status409Conflict);
@@ -178,8 +198,10 @@ public static class CommentEndpoints
         {
             CommentId = comment.Id,
             Text = text,
+            AuthorId = actor.GuestId,
             AuthorName = await GuestName(db, actor, cancel),
             CreatedAt = clock.GetUtcNow(),
+            RequestId = request.RequestId,
         };
         db.Replies.Add(reply);
         AddHistory(db, comment, reply.AuthorName, "replied", clock);

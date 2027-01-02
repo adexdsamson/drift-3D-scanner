@@ -1,5 +1,7 @@
 using Drift.Api.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 
 namespace Drift.Api.Tests;
@@ -41,6 +43,75 @@ public class DatabaseTests : IClassFixture<ApiFactory>
 
         var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(cancel));
         Assert.Equal(PostgresErrorCodes.UniqueViolation, Assert.IsType<PostgresException>(error.InnerException).SqlState);
+    }
+
+    [Fact]
+    public async Task One_request_cannot_make_two_comments_or_two_replies()
+    {
+        var first = await AddRoomWithComment();
+        var id = Guid.NewGuid();
+
+        await using (var db = api.OpenDb())
+        {
+            for (var number = 10; number < 12; number++)
+            {
+                var comment = NewComment(first.RoomId, first.AuthorId, number);
+                comment.RequestId = id;
+                db.Comments.Add(comment);
+            }
+            await AssertNotUnique(db);
+        }
+
+        await using (var db = api.OpenDb())
+        {
+            for (var i = 0; i < 2; i++)
+                db.Replies.Add(new ReplyEntity
+                {
+                    CommentId = first.Id,
+                    Text = "Hi",
+                    AuthorId = first.AuthorId,
+                    AuthorName = "Test guest",
+                    RequestId = id,
+                });
+            await AssertNotUnique(db);
+        }
+    }
+
+    private async Task AssertNotUnique(AppDb db)
+    {
+        var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(cancel));
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, Assert.IsType<PostgresException>(error.InnerException).SqlState);
+    }
+
+    [Fact]
+    public async Task Comments_from_before_request_ids_stay()
+    {
+        await using var old = new ApiFactory(); // Not started, so its database does not exist yet.
+        await using var db = old.OpenDb();
+        await db.GetService<IMigrator>().MigrateAsync("RoomCreator", cancel);
+        // Plain SQL, because the classes have the new columns. Two of each, by one guest.
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            INSERT INTO "Rooms" ("Id", "CreatedAt", "LastActiveAt", "NextCommentNumber")
+                VALUES ('00000000-0000-0000-0000-000000000001', now(), now(), 3);
+            INSERT INTO "Guests" ("Id", "RoomId", "Name", "Role", "KeyHash")
+                VALUES ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000001', 'Slate 200', 2, 'x');
+            INSERT INTO "Comments" ("Id", "RoomId", "Number", "Point", "CameraPosition", "CameraTarget", "Text",
+                    "Status", "AuthorId", "AuthorName", "CreatedAt")
+                SELECT gen_random_uuid(), '00000000-0000-0000-0000-000000000001', n, ARRAY[1,2,3], ARRAY[1,2,3],
+                    ARRAY[1,2,3], 'Old', 0, '00000000-0000-0000-0000-000000000002', 'Slate 200', now()
+                FROM generate_series(1, 2) n;
+            INSERT INTO "Replies" ("Id", "CommentId", "Text", "AuthorName", "CreatedAt")
+                SELECT gen_random_uuid(), c."Id", 'Old reply', 'Slate 200', now() FROM "Comments" c, generate_series(1, 2);
+            """, cancel);
+
+        await db.Database.MigrateAsync(cancel);
+
+        var comments = await db.Comments.Include(c => c.Replies).ToListAsync(cancel);
+        Assert.Equal(2, comments.Count);
+        Assert.All(comments, c => Assert.Equal(2, c.Replies.Count));
+        await db.Rooms.ExecuteDeleteAsync(cancel);
+        Assert.False(await db.Replies.AnyAsync(cancel));
     }
 
     [Fact]

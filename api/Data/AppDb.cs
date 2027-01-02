@@ -30,6 +30,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         model.Entity<CommentEntity>(comment =>
         {
             comment.HasIndex(c => new { c.RoomId, c.Number }).IsUnique();
+            // One post is one comment, also when it is sent again. PostgreSQL does not compare nulls here.
+            comment.HasIndex(c => new { c.RoomId, c.AuthorId, c.RequestId }).IsUnique();
             comment.Property(c => c.Text).HasMaxLength(CommentEntity.MaxTextLength);
             comment.HasOne<Room>().WithMany().HasForeignKey(c => c.RoomId);
             // A guest who wrote a comment cannot be deleted alone, only with the whole room.
@@ -37,7 +39,13 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             comment.HasMany(c => c.Replies).WithOne().HasForeignKey(r => r.CommentId);
         });
 
-        model.Entity<ReplyEntity>().Property(r => r.Text).HasMaxLength(CommentEntity.MaxTextLength);
+        model.Entity<ReplyEntity>(reply =>
+        {
+            // As for a comment. A guest is in one room only, so the author stands for the room too.
+            reply.HasIndex(r => new { r.AuthorId, r.RequestId }).IsUnique();
+            reply.Property(r => r.Text).HasMaxLength(CommentEntity.MaxTextLength);
+            reply.HasOne<Guest>().WithMany().HasForeignKey(r => r.AuthorId).OnDelete(DeleteBehavior.NoAction);
+        });
 
         model.Entity<AuditEntry>().HasOne<Room>().WithMany().HasForeignKey(a => a.RoomId);
     }
