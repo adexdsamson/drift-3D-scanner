@@ -23,8 +23,9 @@ export function ScanMark({ point, children }: { point: Vec3; children: ReactNode
     return () => void marks?.delete(mark)
   }, [marks, point])
 
+  // The chosen mark goes on top of its neighbours, and the one with the keyboard's focus on that.
   return (
-    <div ref={element} className="invisible absolute top-0 left-0">
+    <div ref={element} className="invisible absolute top-0 left-0 has-[[aria-pressed=true]]:z-3000000! has-focus-visible:z-3000001!">
       <div className="-translate-1/2">{children}</div>
     </div>
   )
@@ -33,22 +34,38 @@ export function ScanMark({ point, children }: { point: Vec3; children: ReactNode
 const spot = new Vector3()
 
 type Size = { width: number; height: number }
+/** Pixels covered by panels. */
+type Insets = { insetRight: number; insetBottom: number }
 
-function place({ style }: HTMLElement, point: Vec3, camera: Camera, { width, height }: Size) {
+function place(
+  { style }: HTMLElement,
+  point: Vec3,
+  camera: Camera,
+  { width, height }: Size,
+  { insetRight, insetBottom }: Insets,
+) {
   const { x, y, z } = spot.set(...point).project(camera)
-  // A mark out of view must not take focus, which would scroll the scan out of place.
-  const inView = Math.abs(x) <= 1 && Math.abs(y) <= 1 && z <= 1
+  const left = ((1 + x) / 2) * width
+  const top = ((1 - y) / 2) * height
+  // A mark out of view must not take focus, which would scroll the scan out of place. Nor must
+  // one under a panel, where nobody can see it.
+  const inView =
+    left >= 0 && left <= width - insetRight && top >= 0 && top <= height - insetBottom && z <= 1
   style.visibility = inView ? 'visible' : 'hidden'
   if (!inView) return
-  style.transform = `translate(${((1 + x) / 2) * width}px, ${((1 - y) / 2) * height}px)`
+  style.transform = `translate(${left}px, ${top}px)`
   style.zIndex = String(Math.round((1 - z) * 1e6)) // the nearest on top
 }
 
 /** Moves the marks when the view moves. Goes in the canvas, after the camera. */
-export function PlaceMarks({ marks, offset }: { marks: Marks; offset: Vec3 }) {
+export function PlaceMarks({
+  marks,
+  offset,
+  ...insets
+}: { marks: Marks; offset: Vec3 } & Insets) {
   useFrame(({ camera, size }) => {
     camera.updateMatrixWorld()
-    marks.forEach((point, mark) => place(mark, toScene(point, offset), camera, size))
+    marks.forEach((point, mark) => place(mark, toScene(point, offset), camera, size, insets))
   })
   return null
 }

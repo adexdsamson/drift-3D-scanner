@@ -1,5 +1,14 @@
-import { useEffect, useImperativeHandle, useRef, useState } from 'react'
-import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode, Ref, RefObject } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import type {
+  KeyboardEvent,
+  MouseEvent,
+  PointerEvent,
+  ReactNode,
+  Ref,
+  RefObject,
+  SyntheticEvent,
+  WheelEvent,
+} from 'react'
 import { Canvas } from '@react-three/fiber'
 import { toFile, toScene } from '@/lib/scan/recentre'
 import { clickOf, flickSpeed, movePress, startPress, type Press } from '@/lib/scan/pick'
@@ -46,6 +55,10 @@ const convert = (pose: CameraPose, to: typeof toFile, offset: Vec3): CameraPose 
   target: to(pose.target, offset),
 })
 
+/** React also sends what happens in a popup of a pin, which is not on the scan. */
+const isElsewhere = ({ currentTarget, target }: SyntheticEvent) =>
+  !currentTarget.contains(target as Node)
+
 /** The 3D scan. Every position that goes in or out is in the file's coordinates. */
 export function ScanView({
   scan,
@@ -64,13 +77,23 @@ export function ScanView({
   const [marks] = useState<Marks>(() => new Map())
   const { offset } = scan
 
+  /** The view changes in another way, so the release must not go back to where the press began. */
+  const endPress = useCallback(() => {
+    if (press.current) turned.current = true
+    press.current = null
+  }, [])
+  useEffect(endPress, [endPress, scan, focus])
+
   useImperativeHandle(
     ref,
     () => ({
-      resetView: () => rig.current?.flyHome(),
+      resetView: () => {
+        endPress()
+        rig.current?.flyHome()
+      },
       focus: () => root?.focus(),
     }),
-    [root],
+    [root, endPress],
   )
 
   function pick(x: number, y: number, reaches: number[]) {
@@ -79,6 +102,7 @@ export function ScanView({
   }
 
   function onPointerDown(event: PointerEvent) {
+    if (isElsewhere(event)) return
     press.current = null
     if (!rig.current) return
     rig.current.stop()
@@ -87,6 +111,8 @@ export function ScanView({
     if (!event.isPrimary || event.button !== 0) return
     const { pointerId, clientX, clientY, timeStamp } = event
     press.current = startPress(pointerId, clientX, clientY, timeStamp, rig.current.pose())
+    // To get the release outside the scan too. Not on this element, or a pin would get no click.
+    ;(event.target as Element).setPointerCapture(pointerId)
   }
 
   function onPointerMove(event: PointerEvent) {
@@ -107,20 +133,22 @@ export function ScanView({
       if (speed && !panned) rig.current?.flick(speed)
       return
     }
+    rig.current?.cutTo(click.view)
     // A click on a mark belongs to the mark.
     if (!(event.target instanceof HTMLCanvasElement)) return
     const canvas = event.currentTarget.getBoundingClientRect()
-    rig.current?.cutTo(click.view)
     pick(click.at[0] - canvas.left, click.at[1] - canvas.top, CLICK_REACH)
   }
 
   /** A drag or a pinch that began on a pin also ends in a click on it. */
   function onClick(event: MouseEvent) {
+    if (isElsewhere(event)) return
     const fromKeyboard = event.detail === 0
     if (turned.current && !fromKeyboard) event.stopPropagation()
   }
 
-  function onWheel() {
+  function onWheel(event: WheelEvent) {
+    if (isElsewhere(event)) return
     rig.current?.stop()
     press.current = null // or its click would undo the zoom
     turned.current = true
@@ -131,9 +159,11 @@ export function ScanView({
     if (event.ctrlKey || event.metaKey || event.altKey || !rig.current) return
     if (event.key === 'Enter') {
       if (event.repeat) return
+      endPress()
       rig.current.stop()
       pick(...rig.current.centre(), CENTRE_REACH)
     } else if (Object.hasOwn(KEYS, event.key)) {
+      endPress()
       KEYS[event.key](rig.current)
     } else return
     event.preventDefault()
@@ -167,7 +197,7 @@ export function ScanView({
           insetBottom={insetBottom}
         />
         <Focus rig={rig} focus={focus} offset={offset} />
-        <PlaceMarks marks={marks} offset={offset} />
+        <PlaceMarks marks={marks} offset={offset} insetRight={insetRight} insetBottom={insetBottom} />
       </Canvas>
       {/* Only the marks that ask for it get the pointer. */}
       <div className="pointer-events-none absolute inset-0 isolate overflow-hidden">
