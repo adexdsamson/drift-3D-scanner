@@ -4,7 +4,9 @@ import { Forge, Forger, useForge } from '@adexdsamson/forge'
 import { useFormState, useWatch, type Control } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { checkText, CommentError, MAX_TEXT } from '@/types/comment'
+import { useToaster } from '@/hooks/useToaster'
+import { newId } from '@/lib/id'
+import { checkText, CommentError, MAX_TEXT, type RequestId } from '@/types/comment'
 
 type Values = { text: string }
 
@@ -25,8 +27,13 @@ type CommentFormProps = FieldsProps & {
   initialText?: string
   /** Shown when the post fails for a reason the store does not give. */
   failedMessage?: string
-  /** Gets trimmed text. The box is cleared only if this resolves. */
-  onSubmit: (text: string) => Promise<unknown>
+  /** Shown when the post fails after Cancel, when the form is not there to say so. */
+  cancelledMessage?: string
+  /**
+   * Gets trimmed text. The box is cleared only if this resolves. `requestId` is the same when the same
+   * text for the same `focusKey` is sent again.
+   */
+  onSubmit: (text: string, requestId: RequestId) => Promise<unknown>
 }
 
 const RULES = {
@@ -44,21 +51,38 @@ const RULES = {
 export function CommentForm({
   initialText = '',
   failedMessage = 'Couldn’t post. Your text is still here. Try again.',
+  cancelledMessage = 'Couldn’t post the comment that you cancelled.',
   onSubmit,
+  onCancel,
   ...fields
 }: CommentFormProps) {
+  const toast = useToaster()
+  const cancelled = useRef(false)
+  const sent = useRef<{ text: string; focusKey: unknown; requestId: RequestId } | null>(null)
   const { control, reset, setError } = useForge<Values>({
     defaultValues: { text: initialText },
   })
 
+  /** The server can have made the comment, and only its answer got lost. */
+  function requestIdFor(text: string) {
+    const { focusKey } = fields
+    if (sent.current?.text !== text || sent.current.focusKey !== focusKey)
+      sent.current = { text, focusKey, requestId: newId() }
+    return sent.current.requestId
+  }
+
   async function submit({ text }: Values) {
+    cancelled.current = false
     try {
-      await onSubmit(checkText(text))
+      const checked = checkText(text)
+      await onSubmit(checked, requestIdFor(checked))
     } catch (error) {
+      if (cancelled.current) return toast(cancelledMessage)
       const message = error instanceof CommentError ? error.message : failedMessage
       setError('text', { message }, { shouldFocus: true })
       return
     }
+    sent.current = null
     reset()
   }
 
@@ -66,7 +90,14 @@ export function CommentForm({
   // gets one component instead.
   return (
     <Forge control={control} onSubmit={submit} noValidate>
-      <Fields {...fields} control={control} />
+      <Fields
+        {...fields}
+        onCancel={() => {
+          cancelled.current = true
+          onCancel()
+        }}
+        control={control}
+      />
     </Forge>
   )
 }

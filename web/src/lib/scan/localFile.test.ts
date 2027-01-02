@@ -1,6 +1,7 @@
 import '@vitest/web-worker'
 import { readFile } from 'node:fs/promises'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { LAZRsLoader } from '@loaders.gl/las'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openLocalScan, ScanError } from './localFile'
 import { readLas } from './readLas'
 
@@ -19,6 +20,9 @@ async function changed(name: string, change: (header: DataView) => void) {
 }
 
 const NOT_A_SCAN = 'This isn’t a LAS or LAZ file. Choose another.'
+const NO_READER = 'Couldn’t load the file reader. Check your connection, then try again.'
+const CRASHED =
+  'Couldn’t read this file. It may be damaged, or too large for this browser’s memory. Choose another.'
 const UNREADABLE = 'Couldn’t read this file. It may be damaged. Choose another.'
 
 // Node can't fetch the decoder from the disk, which a browser gets from our own site.
@@ -27,7 +31,10 @@ beforeEach(() => {
     return new Response(await readFile(url), { headers: { 'Content-Type': 'application/wasm' } })
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 it.each(['las-1.2.las', 'laz-1.4.laz'])('opens %s to the millimetre', async (name) => {
   const scan = await openLocalScan(await fixture(name))
@@ -52,7 +59,7 @@ it.each([
   [
     'a LAZ file that ends early',
     async () => new File([(await fixture('laz-1.4.laz')).slice(0, 900)], 'cut.laz'),
-    UNREADABLE,
+    CRASHED,
   ],
   [
     'a LAS file that claims 4 billion points',
@@ -62,7 +69,7 @@ it.each([
   [
     'a LAZ file that claims 10^19 points',
     () => changed('laz-1.4.laz', (header) => header.setBigUint64(247, 10n ** 19n, true)),
-    UNREADABLE,
+    CRASHED,
   ],
   [
     'a LAZ file with empty points, which would never end',
@@ -81,7 +88,7 @@ it.each([
   [
     'a LAZ file with enormous points',
     () => changed('laz-1.4.laz', (header) => header.setUint16(105, 65535, true)),
-    UNREADABLE,
+    CRASHED,
   ],
   [
     'a point format that does not exist',
@@ -119,6 +126,77 @@ it.each([
   expect((error as ScanError).message).toBe(message)
 })
 
+it('opens a LAS 1.4 file that has only the old 32-bit count', async () => {
+  const file = await changed('laz-1.4.laz', (header) => {
+    header.setBigUint64(247, 0n, true)
+    header.setUint32(107, 300, true)
+  })
+  expect((await openLocalScan(file)).count).toBe(300)
+})
+
+it('opens a LAS 1.4 file that has only the 64-bit count', async () => {
+  const file = await changed('laz-1.4.laz', (header) => header.setUint32(107, 0, true))
+  expect((await openLocalScan(file)).count).toBe(300)
+})
+
+it('opens a file with 1,500 bytes of its own in each point', async () => {
+  const old = await bytesOf('las-1.2.las')
+  const header = new DataView(copy(old))
+  const [start, size] = [header.getUint32(96, true), header.getUint16(105, true)]
+  header.setUint16(105, size + 1500, true)
+  const bytes = new Uint8Array(start + 300 * (size + 1500))
+  bytes.set(new Uint8Array(header.buffer, 0, start))
+  for (let i = 0; i < 300; i++) {
+    bytes.set(old.subarray(start + i * size, start + (i + 1) * size), start + i * (size + 1500))
+  }
+  const scan = await openLocalScan(new File([bytes], 'extra.las'))
+  expect(scan.count).toBe(300)
+  expect(scan.positions[0] + scan.offset[0]).toBeCloseTo(600000.123, 4)
+})
+
+it.each([
+  'Failed to open file: unreachable',
+  'Failed to close file: attempted to take ownership of Rust value while it was borrowed',
+])('says that a crash of the decoder can be damage or memory: %s', async (text) => {
+  vi.spyOn(LAZRsLoader, 'parse').mockRejectedValue(new Error(text))
+  await expect(readLas(await fixture('laz-1.4.laz'))).rejects.toThrow(new ScanError(CRASHED))
+})
+
+it('has a message for a LAZ file that is hardly longer than its header', async () => {
+  const file = await changed('las-1.2.las', (header) => header.setUint8(104, 3 | 128))
+  await expect(readLas(file.slice(0, 300))).rejects.toThrow(ScanError)
+})
+
+describe('does not call a good file damaged when', () => {
+  const reading = async () => readLas(await fixture('laz-1.4.laz'))
+
+  it('the browser has no memory left', async () => {
+    vi.spyOn(LAZRsLoader, 'parse').mockRejectedValue(
+      new Error('Failed to read data: Array buffer allocation failed'),
+    )
+    await expect(reading()).rejects.toThrow(/too little memory/)
+  })
+
+  it.each([
+    ['could not be downloaded', new TypeError('Failed to fetch')],
+    ['was a web page', new WebAssembly.CompileError('expected magic word')],
+  ])('the decoder %s', async (_, error) => {
+    vi.spyOn(LAZRsLoader, 'parse').mockRejectedValue(error)
+    await expect(reading()).rejects.toThrow(new ScanError(NO_READER))
+  })
+
+  it('the browser can’t get it from the disk', async () => {
+    const file = await fixture('laz-1.4.laz')
+    file.arrayBuffer = () => Promise.reject(new DOMException('', 'NotReadableError'))
+    await expect(readLas(file)).rejects.toThrow(/Couldn’t get this file from your computer/)
+  })
+
+  it('it is a COPC file, whose blocks the decoder can’t follow', async () => {
+    const file = await changed('laz-1.4.laz', (header) => header.setUint32(377, 0x636f7063))
+    await expect(readLas(file)).rejects.toThrow(/This COPC file is not supported/)
+  })
+})
+
 it('refuses a file over 500 MB before reading it', async () => {
   const worker = vi.fn()
   vi.stubGlobal('Worker', worker)
@@ -146,7 +224,10 @@ it('stops the worker when it is cancelled', async () => {
   expect(terminate).toHaveBeenCalledOnce()
 })
 
-it.each(['onerror', 'onmessageerror'] as const)('gives a message on %s of the worker', async (event) => {
+it.each([
+  ['onerror', NO_READER],
+  ['onmessageerror', UNREADABLE],
+] as const)('gives a message on %s of the worker', async (event, message) => {
   vi.stubGlobal(
     'Worker',
     class {
@@ -158,7 +239,7 @@ it.each(['onerror', 'onmessageerror'] as const)('gives a message on %s of the wo
       terminate() {}
     },
   )
-  await expect(openLocalScan(await fixture('las-1.2.las'))).rejects.toThrow(new ScanError(UNREADABLE))
+  await expect(openLocalScan(await fixture('las-1.2.las'))).rejects.toThrow(new ScanError(message))
 })
 
 it.each([

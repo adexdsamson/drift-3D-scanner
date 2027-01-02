@@ -7,10 +7,13 @@ import { useViewer } from '@/store/viewerSlice'
 export function FileStatus({
   file,
   canOpen = true,
+  onGone,
 }: {
   file: LocalFile
   /** Without it, a file that is being read or shown can still be stopped or closed. */
   canOpen?: boolean
+  /** The button that was pressed goes away, and no other is here to take the focus. */
+  onGone?: () => void
 }) {
   const input = useRef<HTMLInputElement>(null)
   const button = useRef<HTMLButtonElement>(null)
@@ -42,7 +45,11 @@ export function FileStatus({
           ref={button}
           variant="secondary"
           size="sm"
-          onClick={() => (reading ? cancel() : input.current!.click())}
+          onClick={() => {
+            if (!reading) return input.current!.click()
+            cancel()
+            if (!canOpen) onGone?.()
+          }}
         >
           {reading ? 'Cancel' : 'Open file'}
         </Button>
@@ -53,7 +60,8 @@ export function FileStatus({
           size="sm"
           onClick={() => {
             closeLocal()
-            button.current?.focus()
+            if (button.current) button.current.focus()
+            else onGone?.()
           }}
         >
           Back to the sample

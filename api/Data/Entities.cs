@@ -70,6 +70,12 @@ public class CommentEntity
     public Guid AuthorId { get; set; }
     public required string AuthorName { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>
+    /// Made by the web app for each post, and the same when it sends that post again. Null for a comment
+    /// that came without one, or from before this was noted.
+    /// </summary>
+    public Guid? RequestId { get; set; }
     public List<ReplyEntity> Replies { get; set; } = [];
 }
 
@@ -78,8 +84,14 @@ public class ReplyEntity
     public Guid Id { get; set; }
     public Guid CommentId { get; set; }
     public required string Text { get; set; }
+
+    /// <summary>The <see cref="Guest"/> who wrote it. Null for a reply from before this was noted.</summary>
+    public Guid? AuthorId { get; set; }
     public required string AuthorName { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>As <see cref="CommentEntity.RequestId"/>.</summary>
+    public Guid? RequestId { get; set; }
 }
 
 /// <summary>One line of a room's history.</summary>
@@ -96,4 +108,7 @@ public class AuditEntry
     /// <summary>That comment's number, to show also after it is deleted.</summary>
     public int? CommentNumber { get; set; }
     public DateTimeOffset At { get; set; }
+
+    /// <summary>The database counts up for each new line, so it orders lines with the same time.</summary>
+    public long Sequence { get; private set; }
 }

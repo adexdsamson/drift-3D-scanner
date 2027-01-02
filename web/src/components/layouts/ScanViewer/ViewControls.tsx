@@ -14,12 +14,15 @@ export function ViewControls({
   legendOnly = false,
   file,
   onReset,
+  onFileGone,
 }: {
   scan: Scan
   /** For phones: no settings, and higher up to make room for the sheet. */
   legendOnly?: boolean
   file: LocalFile
   onReset: () => void
+  /** A button of the file went away with the focus. */
+  onFileGone: () => void
 }) {
   const pointSize = useViewer((state) => state.pointSize)
   const setPointSize = useViewer((state) => state.setPointSize)
@@ -31,7 +34,7 @@ export function ViewControls({
     return (
       <div className="material absolute bottom-20 left-3 grid gap-3 p-3">
         {legend}
-        <FileStatus file={file} canOpen={false} />
+        <FileStatus file={file} canOpen={false} onGone={onFileGone} />
       </div>
     )
   }

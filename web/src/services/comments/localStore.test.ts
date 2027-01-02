@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { NewComment } from '@/types/comment'
-import { BACKUP_KEY, createLocalStore, STORAGE_KEY } from './localStore'
+import { BACKUP_KEY, createLocalStore, damageTold, findDamage, STORAGE_KEY } from './localStore'
 
 const input = (text = 'Seepage on the east wall'): NewComment => ({
   point: [600000.25, 5100000.5, 300.125],
@@ -173,4 +173,35 @@ it('rejects when the browser refuses to save', async () => {
     throw new DOMException('full', 'QuotaExceededError')
   })
   await expect(createLocalStore().add(input())).rejects.toThrow()
+})
+
+it('says where the copy of damaged comments is, until the person has been told', async () => {
+  expect(findDamage()).toBeNull()
+  const raw = await damageOne()
+  expect(findDamage()).toBe(BACKUP_KEY)
+  expect(localStorage.getItem(BACKUP_KEY)).toBe(raw)
+  await createLocalStore().add(input('four'))
+  expect(findDamage()).toBe(BACKUP_KEY) // The list is whole again, but the copy is still news.
+  damageTold(BACKUP_KEY)
+  expect(findDamage()).toBeNull()
+
+  localStorage.setItem(STORAGE_KEY, '{second')
+  expect(findDamage()).toBe(`${BACKUP_KEY}.2`)
+})
+
+it('says that damaged comments are where they were when there is no room for a copy', async () => {
+  const raw = await damageOne()
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('full', 'QuotaExceededError')
+  })
+  expect(findDamage()).toBe(STORAGE_KEY)
+  expect(() => damageTold(STORAGE_KEY)).not.toThrow()
+  expect(localStorage.getItem(STORAGE_KEY)).toBe(raw)
+})
+
+it('finds no damage when storage is switched off', () => {
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new DOMException('off', 'SecurityError')
+  })
+  expect(findDamage()).toBeNull()
 })

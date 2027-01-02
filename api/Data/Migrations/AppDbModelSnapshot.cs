@@ -48,6 +48,12 @@ namespace Drift.Api.Data.Migrations
                     b.Property<Guid>("RoomId")
                         .HasColumnType("uuid");
 
+                    b.Property<long>("Sequence")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Sequence"));
+
                     b.HasKey("Id");
 
                     b.HasIndex("RoomId");
@@ -86,6 +92,9 @@ namespace Drift.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("double precision[]");
 
+                    b.Property<Guid?>("RequestId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("RoomId")
                         .HasColumnType("uuid");
 
@@ -102,6 +111,9 @@ namespace Drift.Api.Data.Migrations
                     b.HasIndex("AuthorId");
 
                     b.HasIndex("RoomId", "Number")
+                        .IsUnique();
+
+                    b.HasIndex("RoomId", "AuthorId", "RequestId")
                         .IsUnique();
 
                     b.ToTable("Comments");
@@ -161,6 +173,9 @@ namespace Drift.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("AuthorId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("AuthorName")
                         .IsRequired()
                         .HasColumnType("text");
@@ -171,6 +186,9 @@ namespace Drift.Api.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("RequestId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Text")
                         .IsRequired()
                         .HasMaxLength(500)
@@ -179,6 +197,9 @@ namespace Drift.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CommentId");
+
+                    b.HasIndex("AuthorId", "RequestId")
+                        .IsUnique();
 
                     b.ToTable("Replies");
                 });
@@ -250,6 +271,11 @@ namespace Drift.Api.Data.Migrations
 
             modelBuilder.Entity("Drift.Api.Data.ReplyEntity", b =>
                 {
+                    b.HasOne("Drift.Api.Data.Guest", null)
+                        .WithMany()
+                        .HasForeignKey("AuthorId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("Drift.Api.Data.CommentEntity", null)
                         .WithMany("Replies")
                         .HasForeignKey("CommentId")

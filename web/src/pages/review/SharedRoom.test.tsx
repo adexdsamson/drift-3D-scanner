@@ -81,6 +81,8 @@ function fakeRoom() {
     if (route === 'POST /api/rooms/join')
       return body.code.startsWith('code-') ? entered(body.code.slice(5)) : [404]
     if (route === 'POST /api/sessions') {
+      if (body.guestKey === 'Other')
+        return [200, { token: tokenOf('Other', 'Reviewer', 'other'), role: 'Reviewer' }]
       const full = body.guestKey as Role
       if (!ROLES.includes(full)) return [404]
       const role = body.viewAs ?? full
@@ -601,4 +603,198 @@ it('does not say that a comment was deleted when the room has closed', async () 
   expect(await screen.findByText(/^This room has closed/)).toBeTruthy()
   await act(() => new Promise((done) => setTimeout(done, 50)))
   expect(screen.queryByText(/already deleted/)).toBeNull()
+})
+
+it('puts the focus on the room controls after a lead leaves, and back on the button after staying', async () => {
+  const user = openAs('Lead')
+  const leave = await screen.findByRole('button', { name: 'Leave room' })
+  await user.click(leave)
+  await user.click(screen.getByRole('button', { name: 'Stay in the room' }))
+  await waitFor(() => expect(document.activeElement).toBe(leave))
+  await user.click(leave)
+  await user.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Leave room' }),
+  )
+  await act(() => new Promise((done) => setTimeout(done, 20)))
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Room' }))
+})
+
+it.each(['Leave room', 'Invite'])('closes the question when the room closes: %s', async (name) => {
+  const user = openAs('Lead')
+  await screen.findByRole('button', { name: 'Invite' })
+  await user.click(screen.getByRole('button', { name }))
+  const dialog = () => screen.queryByRole(name === 'Invite' ? 'dialog' : 'alertdialog')
+  expect(dialog()).toBeTruthy()
+  act(() => useAuth.getState().closed('This room has closed.'))
+  expect(dialog()).toBeNull()
+
+  await user.click(screen.getByRole('button', { name: 'Start a room' }))
+  await screen.findByRole('button', { name: 'Invite' })
+  expect(dialog()).toBeNull()
+})
+
+/** An answer that the test gives later. */
+function held() {
+  let resolve!: (answer: Answer) => void
+  const promise = new Promise<Answer>((done) => (resolve = done))
+  return { promise, resolve }
+}
+
+const entry = (guest: string) => ({
+  guestKey: guest,
+  token: `x.${btoa(JSON.stringify({ guestId: guest, roomId: guest }))}.x`,
+  role: 'Lead' as const,
+})
+
+it('asks about the other room again after a reload', async () => {
+  saveAs('Lead')
+  useAuth.setState({ guestKey: 'Lead', savedRole: 'Lead', invite: 'other' })
+  open()
+  await screen.findByRole('alertdialog', { name: 'Go to the other room?' })
+  cleanup()
+
+  // A new copy of the module reads what is saved, as a reload does.
+  const reload = async () => {
+    vi.resetModules()
+    const { offer, guestKey, savedRole, invite } = (
+      await import('@/store/authSlice')
+    ).useAuth.getState()
+    return { offer, guestKey, savedRole, invite }
+  }
+  useAuth.setState({ ...useAuth.getInitialState(), ...(await reload()) }, true)
+  const user = open()
+  await user.click(await screen.findByRole('button', { name: 'Go to the other room' }))
+  await waitFor(() => expect(savedGuest()).toMatchObject({ guestKey: 'Other' }))
+  expect(count('POST', '/api/rooms/join')).toBe(1) // A second join would take another place.
+  expect((await reload()).offer).toBeNull()
+})
+
+it.each(['refuseOffer', 'leave'] as const)('does not ask again after %s', (answer) => {
+  useAuth.getState().enter(entry('Lead'))
+  useAuth.getState().holdOffer(entry('Other'))
+  expect(sessionStorage).toHaveLength(1)
+  useAuth.getState()[answer]()
+  expect(sessionStorage).toHaveLength(0)
+})
+
+it.each(['{not json', 'null', '{"guestKey":"Other"}', '{"guestKey":"Other","token":"x","role":"Lead"}'])(
+  'ignores a saved offer that is damaged: %s',
+  async (saved) => {
+    saveAs('Lead')
+    sessionStorage.setItem('drift.offer', saved)
+    vi.resetModules()
+    expect((await import('@/store/authSlice')).useAuth.getState().offer).toBeNull()
+    expect(sessionStorage).toHaveLength(0)
+  },
+)
+
+it('does not try a request of the room that was left again in the next room', async () => {
+  const late = held()
+  room.first = ({ url }) => (url === '/api/comments' ? late.promise : null)
+  useAuth.getState().enter(entry('Lead'))
+  const asked = roomApi.post('/api/comments', { text: 'For the first room' })
+  const refused = expect(asked).rejects.toMatchObject({ response: { status: 401 } })
+  await waitFor(() => expect(count('POST', '/api/comments')).toBe(1))
+  useAuth.getState().enter(entry('Other'))
+  late.resolve([401])
+  await refused
+  expect(count('POST', '/api/comments')).toBe(1)
+  expect(count('POST', '/api/sessions')).toBe(0)
+})
+
+it('does not try again when the room is left while the token is renewed', async () => {
+  const renewal = held()
+  room.first = ({ url }) => (url === '/api/sessions' ? renewal.promise : [401])
+  useAuth.getState().enter(entry('Lead'))
+  const refused = expect(roomApi.get('/api/comments')).rejects.toMatchObject({
+    response: { status: 401 },
+  })
+  await waitFor(() => expect(count('POST', '/api/sessions')).toBe(1))
+  useAuth.getState().enter(entry('Other'))
+  renewal.resolve([200, entry('Lead')])
+  await refused
+  expect(count('GET', '/api/comments')).toBe(1)
+})
+
+it('does not use a token request of a room that was left', async () => {
+  const slow = held()
+  room.first = ({ url, body }) =>
+    url !== '/api/sessions'
+      ? null
+      : (body as { guestKey: string }).guestKey === 'Lead'
+        ? slow.promise
+        : [200, entry('Other')]
+  useAuth.setState({ guestKey: 'Lead' })
+  const old = session.renew()
+  useAuth.getState().leave()
+  useAuth.setState({ guestKey: 'Other' })
+  expect(await session.renew()).toBe(entry('Other').token)
+  expect(count('POST', '/api/sessions')).toBe(2)
+
+  slow.resolve([200, entry('Lead')])
+  await old
+  expect(useAuth.getState().session).toMatchObject({ roomId: 'Other' })
+})
+
+it('says nothing in a room about damaged comments of this browser', async () => {
+  localStorage.setItem('drift.comments', '{not json')
+  room.comments = [comment(1, 'x')]
+  const user = openAs('Viewer')
+  await row(1)
+  expect(screen.queryByText(/were damaged/)).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Leave room' }))
+  expect(await screen.findByText(/were damaged/)).toBeTruthy()
+})
+
+it('does not keep a saved offer when this browser has no room any more', async () => {
+  sessionStorage.setItem('drift.offer', JSON.stringify(entry('Other')))
+  vi.resetModules()
+  expect((await import('@/store/authSlice')).useAuth.getState().offer).toBeNull()
+  expect(sessionStorage).toHaveLength(0)
+})
+
+const openWithOffer = async (answer: () => Answer | Promise<Answer>) => {
+  room.first = ({ url, body }) =>
+    url === '/api/sessions' && (body as { guestKey: string }).guestKey === 'Other' ? answer() : null
+  saveAs('Lead')
+  useAuth.setState({ guestKey: 'Lead', savedRole: 'Lead' })
+  useAuth.getState().holdOffer(entry('Other'))
+  const user = open()
+  await user.click(await screen.findByRole('button', { name: 'Go to the other room' }))
+  return user
+}
+
+it('keeps the room of the lead when the other room has closed by now', async () => {
+  room.comments = [comment(1, 'x')]
+  await openWithOffer(() => [404])
+  expect(
+    await screen.findByText('The other room has closed. You are still in your own room.'),
+  ).toBeTruthy()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(savedGuest()).toMatchObject({ guestKey: 'Lead' })
+  expect(useAuth.getState()).toMatchObject({ guestKey: 'Lead', offer: null })
+  expect(sessionStorage).toHaveLength(0)
+  expect(actions(await row(1))).toContain('Delete')
+})
+
+it.each<[Answer, string]>([
+  [[500], 'Couldn’t open the other room. Try again.'],
+  [[429], 'Too many requests. Wait a minute, then try again.'],
+])('asks on when it can not tell whether the other room is there: %s', async (answer, words) => {
+  const answers = [answer]
+  const user = await openWithOffer(() => answers.pop() ?? [200, entry('Other')])
+  const dialog = screen.getByRole('alertdialog')
+  expect(await within(dialog).findByText(words)).toBeTruthy()
+  expect(savedGuest()).toMatchObject({ guestKey: 'Lead' })
+  await user.click(within(dialog).getByRole('button', { name: 'Go to the other room' }))
+  await waitFor(() => expect(savedGuest()).toMatchObject({ guestKey: 'Other' }))
+})
+
+it('stays when the lead chooses so while the other room is looked up', async () => {
+  const late = held()
+  const user = await openWithOffer(() => late.promise)
+  await user.click(screen.getByRole('button', { name: 'Stay in my room' }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  await act(async () => late.resolve([200, entry('Other')]))
+  expect(savedGuest()).toMatchObject({ guestKey: 'Lead' })
 })

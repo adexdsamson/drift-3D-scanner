@@ -39,15 +39,19 @@ vi.mock('@/components/layouts/ScanViewer/ScanView', () => ({
   ScanView: ({
     scan,
     onPick,
+    insetBottom,
     children,
+    ref,
   }: {
     scan: Scan
+    insetBottom: number
+    ref: React.Ref<HTMLDivElement>
     onPick?: (point: Vec3, camera: CameraPose) => void
     children: React.ReactNode
   }) => {
     if (scan.count === broken) throw new Error('Secret detail')
     return (
-      <div aria-label={`scan of ${scan.count}`}>
+      <div ref={ref} tabIndex={-1} aria-label={`scan of ${scan.count}`} data-inset-bottom={insetBottom}>
         {onPick && <button onClick={() => onPick([0, 0, 0], camera)}>Pick</button>}
         {children}
       </div>
@@ -152,8 +156,28 @@ it('shows a local file for viewing only, without the comments of the sample', as
   expect(screen.getByLabelText('scan of 1')).toBeTruthy()
   expect(pins()).toHaveLength(1)
   expect(screen.getByRole('complementary', { name: 'Comments' })).toBeTruthy()
-  expect(useViewer.getState().draft).toBeNull()
   expect(document.activeElement).toBe(button('Open file'))
+})
+
+it('keeps a comment that is being written while a local file is open, and posts it on the sample', async () => {
+  const { user, choose } = await start()
+  await user.click(button('Pick'))
+  await user.type(screen.getByLabelText('Comment'), 'Crack in the wall')
+  read.mockResolvedValue(scanOf(7))
+  await choose()
+  await screen.findByLabelText('scan of 7')
+  // Nothing of it shows over the file, and it can't be posted there.
+  expect(screen.queryByText(/^x 0\.00/)).toBeNull()
+  expect(screen.queryByText('+')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Post comment' })).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+
+  await user.click(button('Back to the sample'))
+  expect(screen.getByText('x 0.00, y 0.00, height 0.00 m')).toBeTruthy()
+  expect(screen.getByText('+')).toBeTruthy()
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('Crack in the wall')
+  await user.click(button('Post comment'))
+  expect(await screen.findByRole('button', { name: 'Comment 2, open: Crack in the wall' })).toBeTruthy()
 })
 
 it('says how many points of a big file it shows', async () => {
@@ -203,6 +227,7 @@ it('can still stop reading when the window gets as narrow as a phone', async () 
   await user.click(button('Cancel'))
   expect(read.mock.calls[0][1]?.aborted).toBe(true)
   expect(screen.queryByRole('button', { name: 'Open file' })).toBeNull()
+  expect(document.activeElement).toBe(screen.getByLabelText('scan of 1'))
 })
 
 it('stops reading when the page is left', async () => {
@@ -222,6 +247,23 @@ it('has no comments over a local file on a phone, and a way back', async () => {
   expect(screen.queryByRole('button', { name: /^Comments/ })).toBeNull()
   await user.click(button('Back to the sample'))
   expect(pins()).toHaveLength(1)
+  expect(document.activeElement).toBe(screen.getByLabelText('scan of 1'))
+})
+
+it('is for viewing only on a phone, and a pin opens its comment clear of the sheet', async () => {
+  phone = true
+  const { user } = await start()
+  const scan = screen.getByLabelText('scan of 1')
+  for (const name of ['Pick', 'Reset view', 'Open file', 'Reply', 'Resolve', 'Edit', 'Delete']) {
+    expect(screen.queryByRole('button', { name })).toBeNull()
+  }
+  expect(scan.dataset.insetBottom).toBe('68')
+  await user.click(pins()[0])
+  expect(useViewer.getState()).toMatchObject({
+    sheetOpen: true,
+    focus: { position: camera.position, target: [0, 0, 0] },
+  })
+  expect(Number(scan.dataset.insetBottom)).toBeCloseTo(window.innerHeight * 0.6)
 })
 
 it('does not fly to an old comment when the page opens again', async () => {
@@ -280,4 +322,19 @@ it('can go back to the sample from a local file that can’t be drawn', async ()
   await user.click(button('Back to the sample'))
   expect(screen.getByLabelText('scan of 1')).toBeTruthy()
   expect(screen.queryByText('The 3D view stopped working')).toBeNull()
+})
+
+it.each([false, true])('says once that saved comments were damaged, and where the copy is (phone: %s)', async (isPhone) => {
+  phone = isPhone
+  const saved = JSON.parse(localStorage.getItem('drift.comments')!)
+  saved.comments.push({ id: 'damaged' })
+  localStorage.setItem('drift.comments', JSON.stringify(saved))
+  const { user, unmount } = await start()
+  const notice = screen.getByText(/comments saved in this browser were damaged/)
+  expect(notice.textContent).toContain('drift.comments.backup')
+  await user.click(button('Close'))
+  expect(screen.queryByText(/were damaged/)).toBeNull()
+  unmount()
+  await start()
+  expect(screen.queryByText(/were damaged/)).toBeNull()
 })

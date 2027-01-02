@@ -21,11 +21,18 @@ export function RoomControls() {
   const [inviting, setInviting] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const bar = useRef<HTMLElement>(null)
+  const leaveButton = useRef<HTMLButtonElement>(null)
+  const guestKey = useAuth((state) => state.guestKey)
+  const [askedAs, setAskedAs] = useState(guestKey)
+  // The room closed, or it is another one. An open question was about the old one.
+  if (askedAs !== guestKey) {
+    setAskedAs(guestKey)
+    setLeaving(false)
+    setInviting(false)
+  }
   const canLose = savedRole === 'Viewer' || savedRole === 'Reviewer'
 
   function leaveNow() {
-    setLeaving(false)
-    setInviting(false)
     leave()
     toast('You left the room')
     bar.current?.focus() // the button that was pressed goes away
@@ -67,6 +74,7 @@ export function RoomControls() {
       )}
       {shared && (
         <Button
+          ref={leaveButton}
           variant="ghost"
           className="px-2"
           onClick={() => (canLose ? leaveNow() : setLeaving(true))}
@@ -74,7 +82,13 @@ export function RoomControls() {
           Leave room
         </Button>
       )}
-      {leaving && shared && <LeaveRoomDialog onStay={() => setLeaving(false)} onLeave={leaveNow} />}
+      {leaving && shared && (
+        <LeaveRoomDialog
+          onStay={() => setLeaving(false)}
+          onLeave={leaveNow}
+          onClosed={() => (leaveButton.current ?? bar.current)?.focus()}
+        />
+      )}
       {inviting && session?.role === 'Lead' && <InviteDialog onClose={() => setInviting(false)} />}
     </section>
   )

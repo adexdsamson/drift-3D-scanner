@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Drift.Api;
 using Drift.Api.Auth;
 using Drift.Api.Comments;
@@ -51,10 +50,9 @@ builder.Services.AddRequestLimit(proxyHops);
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     // Roles are "Viewer", "Reviewer" and "Lead" in JSON, not numbers.
-    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<Role>(allowIntegerValues: false));
+    options.SerializerOptions.Converters.Add(new ExactEnumConverter<Role>());
     // A comment's status is "open" or "resolved".
-    options.SerializerOptions.Converters.Add(
-        new JsonStringEnumConverter<CommentStatus>(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+    options.SerializerOptions.Converters.Add(new ExactEnumConverter<CommentStatus>(JsonNamingPolicy.CamelCase));
     // A missing or null value that a request needs is a 400.
     options.SerializerOptions.RespectRequiredConstructorParameters = true;
     options.SerializerOptions.RespectNullableAnnotations = true;

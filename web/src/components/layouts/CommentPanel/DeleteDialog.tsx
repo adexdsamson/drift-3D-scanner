@@ -25,6 +25,7 @@ export function DeleteDialog({ number, onDelete, onClose, onClosed }: DeleteDial
   const [failed, setFailed] = useState<string | null>(null)
 
   async function remove() {
+    if (busy) return
     setBusy(true)
     setFailed(null)
     try {
@@ -37,7 +38,8 @@ export function DeleteDialog({ number, onDelete, onClose, onClosed }: DeleteDial
   }
 
   return (
-    <AlertDialog open onOpenChange={onClose}>
+    // It can't be stopped any more, so the dialog stays until it is known how it ended.
+    <AlertDialog open onOpenChange={() => !busy && onClose()}>
       <AlertDialogContent
         onCloseAutoFocus={(event) => {
           event.preventDefault()
@@ -53,10 +55,13 @@ export function DeleteDialog({ number, onDelete, onClose, onClosed }: DeleteDial
         </p>
         <AlertDialogFooter>
           <AlertDialogCancel asChild>
-            <Button variant="secondary">Keep comment</Button>
+            <Button variant="secondary" aria-disabled={busy}>
+              Keep comment
+            </Button>
           </AlertDialogCancel>
-          <Button variant="destructive" disabled={busy} onClick={remove}>
-            Delete comment
+          {/* Not disabled while it waits, because that would take focus away. */}
+          <Button variant="destructive" aria-disabled={busy} onClick={remove}>
+            {busy ? 'Deleting…' : 'Delete comment'}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

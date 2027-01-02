@@ -93,13 +93,24 @@ it.each([
   ['drift', 'tunnel'],
   ['haulage road', 'truck road'],
   ['ventilation', 'fresh air supply'],
+  ['sumps', 'drainage pit'],
+  ['drifts', 'tunnel'],
+  ['crosscuts', 'connecting tunnel'],
+  ['cross-cut', 'connecting tunnel'],
+  ['Cross-cuts', 'connecting tunnel'],
+  ['cross cut', 'connecting tunnel'],
+  ['rock-bolts', 'steel anchor bolt'],
+  ['rock  bolt', 'steel anchor bolt'],
+  ['rock\nfall', 'rock collapse'],
+  ['floor \n heave', 'floor bulging upwards'],
+  ['haulage roads', 'truck road'],
 ])('knows the mine term "%s"', async (term, plain) => {
   const text = `Check the ${term}.`
   expect((await embedded('x', [comment(1, text)]))[1]).toBe(`${text} (${plain})`)
 })
 
 it('matches whole words only', async () => {
-  const text = 'A drifting sumpter saw adrift methanes and sumps'
+  const text = 'A drifting sumpter saw adrift crosscutters, bedrock falls and rock, bolts'
   expect((await embedded('x', [comment(1, text)]))[1]).toBe(text)
 })
 

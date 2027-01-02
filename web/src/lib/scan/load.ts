@@ -1,10 +1,10 @@
 import type { Scan } from '@/types/scan'
-import { recentre } from './recentre'
+import { dropUnset, recentre } from './recentre'
 
 type Read = (view: DataView, at: number) => number
 type Property = { name: string; size: number; read: Read; isByte: boolean }
 type Header = { format: string; count: number; properties: Property[]; dataStart: number }
-type Numbers = Float64Array | Uint8Array
+type Numbers = Float64Array | Uint8ClampedArray
 type Points = { raw: Float64Array; colors?: Uint8Array }
 /** With the colours as the file has them. */
 type FilePoints = { raw: Float64Array; rgb?: Numbers }
@@ -73,13 +73,13 @@ function findColumns(properties: Property[]) {
 function roomForColour(count: number, rgb: number[] | undefined, properties: Property[]) {
   if (!rgb) return undefined
   return rgb.every((i) => properties[i].isByte)
-    ? new Uint8Array(count * 3)
+    ? new Uint8ClampedArray(count * 3) // an ascii file can have 300 in a byte
     : new Float64Array(count * 3)
 }
 
 /** The type does not say the scale: some files have 8-bit values in a 16-bit field. */
 function toBytes(rgb: Numbers): Uint8Array {
-  if (rgb instanceof Uint8Array) return rgb
+  if (rgb instanceof Uint8ClampedArray) return new Uint8Array(rgb.buffer)
   let largest = 0
   for (const value of rgb) if (value > largest && value < Infinity) largest = value
   const full = largest > 255 ? 65535 : largest > 1 ? 255 : 1
@@ -114,6 +114,10 @@ function parseBinary(buffer: ArrayBuffer, { count, properties, dataStart }: Head
 
 function parseAscii(buffer: ArrayBuffer, { count, properties, dataStart }: Header): FilePoints {
   const { xyz, rgb } = findColumns(properties)
+  // A value and what ends it take two bytes or more. Only the last one can go without an end.
+  if (count * properties.length * 2 - 1 > buffer.byteLength - dataStart) {
+    throw new Error('The PLY file ends early.')
+  }
   const lines = new TextDecoder().decode(new Uint8Array(buffer, dataStart)).split('\n')
   const raw = new Float64Array(count * 3)
   const colors = roomForColour(count, rgb, properties)
@@ -214,6 +218,6 @@ async function download(url: string, { size, onProgress }: LoadOptions): Promise
  * anyone can recentre, which moves points at mine-grid coordinates by up to 25 cm.
  */
 export async function loadScan(url: string, options: LoadOptions = {}): Promise<Scan> {
-  const { raw, colors } = dropBadPoints(parsePly(await download(url, options)))
+  const { raw, colors } = dropUnset(dropBadPoints(parsePly(await download(url, options))))
   return { ...recentre(raw), colors, count: raw.length / 3 }
 }

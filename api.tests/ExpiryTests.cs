@@ -42,10 +42,22 @@ public class ExpiryTests
         await WaitUntilGone(api, idle);
     }
 
+    /// <summary>With a reply by the lead, as in a room that was used.</summary>
     private async Task<Guid> CreateRoom(ApiFactory api, RoomClient client, int idleDays)
     {
-        var id = Guid.Parse(RoomClient.Claim((await client.CreateRoom()).Token, "roomId"));
+        var token = (await client.CreateRoom()).Token;
+        var id = Guid.Parse(RoomClient.Claim(token, "roomId"));
         await using var db = api.OpenDb();
+        // Not through the API: a token from the clock of these tests is not valid yet.
+        db.Replies.Add(new ReplyEntity
+        {
+            CommentId = await db.Comments.Where(c => c.RoomId == id).Select(c => c.Id).FirstAsync(cancel),
+            Text = "Hi",
+            AuthorId = Guid.Parse(RoomClient.Claim(token, "guestId")),
+            AuthorName = "Test guest",
+            CreatedAt = Noon,
+        });
+        await db.SaveChangesAsync(cancel);
         await db.Rooms.Where(r => r.Id == id)
             .ExecuteUpdateAsync(set => set.SetProperty(r => r.LastActiveAt, Noon.AddDays(-idleDays)), cancel);
         return id;

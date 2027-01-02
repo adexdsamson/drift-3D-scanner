@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Toaster } from '@/hooks/useToaster'
 import { CommentStoreContext } from '@/services/comments/hooks'
 import { createLocalStore } from '@/services/comments/localStore'
@@ -263,4 +263,80 @@ it('tries again when the list does not load', async () => {
   down = false
   await user.click(again)
   expect(await screen.findByText('No comments yet')).toBeTruthy()
+})
+
+/** Makes one call of the store wait. The test says how it ends. */
+function hold(method: 'add' | 'reply' | 'update' | 'remove') {
+  let end!: { ok: () => void; fail: () => void }
+  const local = store
+  const held = new Promise<void>((done, refuse) => {
+    end = { ok: done, fail: () => refuse(new Error('network')) }
+  })
+  const call = local[method] as (...input: unknown[]) => Promise<unknown>
+  store = { ...local, [method]: (...input: unknown[]) => held.then(() => call(...input)) }
+  return end
+}
+
+it('waits for a delete that is running, and keeps the focus', async () => {
+  await store.add({ ...spot, text: 'Loose rock' })
+  const end = hold('remove')
+  const user = open()
+  await user.click(button('Delete', await row(1)))
+  await user.click(button('Delete comment'))
+  const deleting = button('Deleting…')
+  expect(document.activeElement).toBe(deleting)
+  await user.click(button('Keep comment'))
+  await user.keyboard('{Escape}')
+  expect(screen.getByRole('alertdialog')).toBeTruthy()
+
+  await act(async () => end.fail())
+  expect(await screen.findByText('Couldn’t delete. Try again.')).toBeTruthy()
+  expect(screen.getByRole('alertdialog').contains(document.activeElement)).toBe(true)
+  await user.click(button('Keep comment'))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+it('deletes once when Delete is pressed twice', async () => {
+  await store.add({ ...spot, text: 'Loose rock' })
+  const end = hold('remove')
+  const remove = vi.spyOn(store, 'remove')
+  const user = open()
+  await user.click(button('Delete', await row(1)))
+  await user.click(button('Delete comment'))
+  await user.click(button('Deleting…'))
+  await act(async () => end.ok())
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(remove).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['Reply', 'reply', 'Post reply', 'Couldn’t post the reply that you cancelled.'],
+  ['Edit', 'update', 'Save changes', 'Couldn’t save the changes that you cancelled.'],
+  ['', 'add', 'Post comment', 'Couldn’t post the comment that you cancelled.'],
+] as const)('says so when a cancelled post fails: %s', async (action, method, submit, words) => {
+  await store.add({ ...spot, text: 'Loose rock' })
+  const end = hold(method)
+  const user = open()
+  const comment = await row(1)
+  if (action) await user.click(button(action, comment))
+  else act(() => useViewer.getState().startDraft(spot))
+  await user.type(screen.getByRole('textbox'), 'Barred down')
+  await user.click(button(submit))
+  await user.click(button('Cancel'))
+  await act(async () => end.fail())
+  expect(await screen.findByText(words)).toBeTruthy()
+})
+
+it('has one row for a comment that goes, comes back and goes again', async () => {
+  const comment = await store.add({ ...spot, text: 'Loose rock' })
+  let listed = [comment]
+  store = { ...store, list: async () => listed }
+  const user = open()
+  await user.click(button('Reply', await row(1)))
+  for (const next of [[], [comment], []]) {
+    listed = next
+    await act(() => client.invalidateQueries())
+    await screen.findByRole('heading', { name: `Comments (${next.length})` })
+  }
+  expect(screen.getAllByRole('article')).toHaveLength(1)
 })

@@ -1,5 +1,32 @@
 import type { Vec3 } from '@/types/scan'
 
+/** Further from 0,0,0 than this, in metres, it is not part of the scan. */
+const FAR = 10_000
+
+/**
+ * Some scanners write 0,0,0 for "no return". At mine-grid coordinates one such point makes the
+ * scan thousands of kilometres wide, which costs precision and puts the camera out there.
+ */
+export function dropUnset<Points extends { raw: Float64Array; colors?: Uint8Array }>(points: Points): Points {
+  const { raw, colors } = points
+  const isUnset = (i: number) => raw[i] === 0 && raw[i + 1] === 0 && raw[i + 2] === 0
+  const min = [Infinity, Infinity, Infinity]
+  const max = [-Infinity, -Infinity, -Infinity]
+  let kept = 0
+  for (let i = 0; i < raw.length; i += 3) {
+    if (isUnset(i)) continue
+    kept += 3
+    for (let axis = 0; axis < 3; axis++) {
+      min[axis] = Math.min(min[axis], raw[i + axis])
+      max[axis] = Math.max(max[axis], raw[i + axis])
+    }
+  }
+  const isFar = min.some((low, axis) => low > FAR || max[axis] < -FAR)
+  if (!kept || kept === raw.length || !isFar) return points
+  const keep = (_: number, i: number) => !isUnset(i - (i % 3))
+  return { ...points, raw: raw.filter(keep), colors: colors?.filter(keep) }
+}
+
 /**
  * Move points to around the centre of their bounding box. Float32 holds about
  * 7 digits, so mine-grid coordinates must be made small before they are converted.

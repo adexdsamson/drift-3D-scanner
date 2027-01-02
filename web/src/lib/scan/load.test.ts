@@ -80,6 +80,20 @@ it.each([
   expect([...(await loadScan('/scan.ply')).colors!]).toEqual([0, 128, 255])
 })
 
+it('stops byte colours at 0 and 255 when an ascii file goes past them', async () => {
+  serve(header('ascii', 2, [...XYZ, ...RGB]), '1 2 3 300 -5 256\n4 5 6 255 0 7\n')
+  expect([...(await loadScan('/scan.ply')).colors!]).toEqual([255, 0, 255, 255, 0, 7])
+})
+
+it('drops points at 0, 0, 0 from a scan far from there, and their colours', async () => {
+  const rows = ['600000.001 5100000.002 300 1 2 3', '0 0 0 9 9 9', '600010.004 5100010.002 310 4 5 6']
+  serve(header('ascii', 3, [...XYZ, ...RGB]), rows.join('\n'))
+  const scan = await loadScan('/scan.ply')
+  expect(scan.count).toBe(2)
+  expect([...scan.colors!]).toEqual([1, 2, 3, 4, 5, 6])
+  expect(fileX(scan, 0)).toBeCloseTo(600000.001, 4)
+})
+
 it('keeps the other colours when one is infinite or missing', async () => {
   const rgb = ['float red', 'float green', 'float blue']
   serve(header('ascii', 2, [...XYZ, ...rgb]), '1 2 3 Infinity NaN 0.5\n4 5 6 0 1 -Infinity\n')
@@ -111,6 +125,7 @@ it.each([
   ['no z', [header('ascii', 1, ['double x', 'double y']), '1 2\n'], /x, y and z/],
   ['a short binary file', [header('binary_little_endian', 2, XYZ), new Float64Array(3)], /ends early/],
   ['a short ascii file', [header('ascii', 2, XYZ), '1 2 3\n'], /ends early/],
+  ['an ascii file that claims 10^12 points', [header('ascii', 1e12, XYZ), '1 2 3\n'], /ends early/],
 ])('refuses %s', async (_, parts, message) => {
   serve(...(parts as BlobPart[]))
   await expect(loadScan('/scan.ply')).rejects.toThrow(message)

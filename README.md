@@ -36,7 +36,7 @@ npm run dev
 ```
 
 Checks: `npm test`, `npm run lint` and `npm run build`. The workflow in
-`.github/workflows/web.yml` runs them, and the script tests, on every push and pull request.
+`.github/workflows/ci.yml` runs them, and the script tests, on every push and pull request.
 
 `npm ci` also downloads the Cypress program, which only the browser test below needs. To skip it,
 set the environment variable `CYPRESS_INSTALL_BINARY=0`.
@@ -93,6 +93,8 @@ Limits, to keep a public demo small:
 
 An IPv6 network (/64) counts as one address. For the limit on new rooms, each room has a hash of
 the address that started it, made with `TokenKey` and the date. The address itself is not stored.
+The hash is kept as long as the room and deleted with it, after 7 days without activity. A room that
+stays in use has no end date, so its hash has none either.
 
 ## Test it in a browser
 
@@ -108,7 +110,7 @@ It makes one new room in the API's database each time, so it can run 10 times a 
 API. If you start the API again without a `TokenKey`, as above, it counts from 0. If you run the
 test again at once, it can reach the limit of 60 requests a minute, so wait a minute first.
 
-The workflow in `.github/workflows/api.yml` runs `dotnet test` and this test on every push and
+The workflow in `.github/workflows/ci.yml` runs `dotnet test` and this test on every push and
 pull request, with its own PostgreSQL, the built web app and the API in production mode.
 
 ## Search the comments
@@ -125,7 +127,8 @@ they use the same words. It shows all of them, and the pins on the scan do not c
   huggingface.co, which sends the browser to its file host (such as `us.aws.cdn.hf.co`), and the program that runs it (about 15 MB, or 4 MB if the host compresses it) from
   this site. Without a search, neither is downloaded. The browser normally keeps both.
 - Until the model is ready, and when it can't be loaded, search shows only the comments that have all
-  of your words in their text or replies.
+  of your words in their text or replies. A download that brings nothing for a minute counts as
+  failed. A slow one may go on.
 
 The model's version is fixed in `web/src/lib/search/embed.worker.ts`. The automatic tests use a
 stand-in for the model, so check the real one by hand after a change to it:
@@ -142,12 +145,28 @@ If the app says that search by meaning isn't available, look at the requests to 
 its file host in the browser's network tools.
 
 In `web/package.json`, `overrides` replaces `onnxruntime-node` with a small package. Only Node needs
-the real one, and on Linux its install script downloads large graphics card files.
+the real one, and on Linux its install script downloads large graphics card files. Its version must be
+the one that `@huggingface/transformers` asks for. A test fails if an update makes them different.
 
 ## Open your own scan
 
 "Open file" reads LAS and LAZ files up to version 1.4 and 500 MB. The file stays on your
 computer. Files with more than 2,000,000 points are thinned. Comments are only for the sample.
+
+COPC files are LAZ files with blocks of different sizes, which the decoder can't follow. The app
+says so and asks for plain LAS or LAZ.
+
+Tried by hand in Chromium on Linux on 2027-01-02, with invented points:
+
+| File | Result |
+|---|---|
+| LAS 1.2, 280 MB, 8.2 million points | opens in about 2 s |
+| LAS 1.4 without compression, 489 MB, 16.3 million points | opens in about 2 s |
+| LAZ 1.4, 390 MB, 42 million points | opens in about 27 s |
+| LAS and LAZ 1.4 with 1,512 extra bytes in each point | both open |
+| COPC, 3 million points in 9 blocks, made with lazrs | the message above |
+
+Not tried: a COPC file from another program, other browsers, and a computer with little memory.
 
 The small test files come from `scripts/make_las_fixtures.py` (needs numpy, laspy and lazrs).
 
@@ -162,9 +181,10 @@ python3 -m pytest scripts
 
 ## Deploy
 
-A push to `main` that passes the checks asks the hosts to deploy that commit: `web.yml` for the web
-app and `api.yml` for the API. They run side by side, so neither waits for the checks of the other.
-Until the secrets below exist, nothing is deployed and the workflows still pass.
+A push to `main` runs the checks in `.github/workflows/ci.yml`, and then asks the hosts to deploy that
+commit. Each deploy waits for all of them: the web app's checks, `dotnet test` and the browser test. The
+two deploys don't wait for each other. A pull request never deploys. Until the secrets below exist,
+nothing is deployed and the workflow still passes.
 
 ### The first time
 
@@ -188,12 +208,12 @@ The site needs the address of the API, and the API needs the address of the site
    of one address.
 6. **Turn on the deploys**: copy the deploy hook URL of each service, and save them as the
    repository secrets `DEPLOY_HOOK_URL` (the site) and `API_DEPLOY_HOOK_URL` (the API). Never commit
-   them. From the next push to `main`, the workflows start the deploys.
+   them. From the next push to `main`, the workflow starts the deploys.
 
 If the address of the site changes, change `SiteUrl`. If the address of the API changes, do steps 3
 and 4 again.
 
-Each workflow adds `&ref=<commit>` to its URL, so the host must give a hook URL that already
+The workflow adds `&ref=<commit>` to its URL, so the host must give a hook URL that already
 has a query string and accepts `ref`.
 A green deploy step only means that the host accepted the request. Check on the host that the
 build finished.

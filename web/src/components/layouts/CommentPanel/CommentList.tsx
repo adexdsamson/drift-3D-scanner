@@ -17,13 +17,16 @@ function useRows(comments: Comment[], room: string, keep: string[]) {
   const [seen, setSeen] = useState({ comments, room })
   const [gone, setGone] = useState<{ comment: Comment; why: Gone }[]>([])
   const isListed = ({ id }: Comment) => comments.some((comment) => comment.id === id)
+  // Also drops one that came back: it would have two rows if it goes again.
+  const isKept = ({ comment }: { comment: Comment }) =>
+    keep.includes(comment.id) && !isListed(comment)
   if (comments !== seen.comments || room !== seen.room) {
     const why: Gone = room === seen.room ? 'deleted' : 'moved'
     const lost = seen.comments.filter((old) => keep.includes(old.id) && !isListed(old))
     setSeen({ comments, room })
-    setGone([...gone, ...lost.map((comment) => ({ comment, why }))])
+    setGone([...gone.filter(isKept), ...lost.map((comment) => ({ comment, why }))])
   }
-  const kept = gone.filter(({ comment }) => keep.includes(comment.id) && !isListed(comment))
+  const kept = gone.filter(isKept)
   const here = comments.map((comment) => ({ comment, why: undefined }))
   return [...here, ...kept].sort((a, b) => a.comment.number - b.comment.number)
 }

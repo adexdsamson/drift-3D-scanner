@@ -80,6 +80,49 @@ it('matches words at once, then puts the closest in meaning first', async () => 
   expect(shown()).toEqual([1, 2, 3])
 })
 
+/** The model answers only when told to, in any order. */
+function holdModel() {
+  const answers = new Map<string, () => void>()
+  model.mockImplementation(
+    (texts) => new Promise((done) => answers.set(texts[0], () => done(fakeEmbed(texts)))),
+  )
+  return async (query: string) => {
+    await waitFor(() => expect(answers.has(query)).toBe(true))
+    await act(async () => answers.get(query)!())
+  }
+}
+
+it('does not call the order of the last query the order of the new one', async () => {
+  const answer = holdModel()
+  const user = await open()
+  await user.type(box(), 'water')
+  await answer('water')
+  screen.getByText('Closest in meaning first.')
+  await user.type(box(), 's')
+  expect(screen.queryByText('Closest in meaning first.')).toBeNull()
+  screen.getByText('Searching by meaning…')
+  expect(shown()).toEqual([2, 3, 1]) // no jump to other results and back
+  await answer('waters')
+  screen.getByText('Closest in meaning first.')
+})
+
+it('drops a late answer for an old query', async () => {
+  const answer = holdModel()
+  const user = await open()
+  await user.type(box(), 'water')
+  await waitFor(() => expect(model).toHaveBeenCalledTimes(1))
+  await user.clear(box())
+  await user.type(box(), 'roof')
+  await waitFor(() => expect(model).toHaveBeenCalledTimes(2))
+  CLOSENESS[ROCK] = 3 // the closest to "roof"
+  await answer('roof')
+  CLOSENESS[ROCK] = 0
+  expect(shown()).toEqual([1, 2, 3])
+  await answer('water')
+  expect(shown()).toEqual([1, 2, 3])
+  screen.getByText('Closest in meaning first.')
+})
+
 it('stays with words when the model does not load', async () => {
   const user = await open()
   await user.type(box(), 'wall')

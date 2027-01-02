@@ -164,6 +164,45 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
     }
 
     [Theory]
+    [InlineData("POST", "", """{"text":"Hi","point":[1,2,3],"camera":{"position":[1,2,3],"target":[1,2,3]}}""")]
+    [InlineData("POST", "/{id}/replies", """{"text":"Hi"}""")]
+    [InlineData("PATCH", "/{id}", """{"text":"Changed"}""")]
+    [InlineData("PATCH", "/{id}", """{"status":"resolved"}""")]
+    [InlineData("DELETE", "/{id}", null)]
+    public async Task Lead_who_views_as_viewer_can_only_read(string method, string path, string? json)
+    {
+        var lead = await real.CreateRoom();
+        await Add(lead.Token, "From the lead");
+        var own = (await List(lead.Token))[^1];
+        path = "/api/comments" + path.Replace("{id}", own.Id.ToString());
+        var asViewer = (await real.StartSession(lead.GuestKey, "Viewer")).Token;
+
+        var refused = await real.Send(new HttpMethod(method), path, asViewer, Json(json));
+
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equivalent(own, (await List(asViewer))[^1], strict: true);
+        Assert.Equal("added", Assert.Single(await History(asViewer)).Action);
+        // The lead's own token still works.
+        Assert.True((await real.Send(new HttpMethod(method), path, lead.Token, Json(json))).IsSuccessStatusCode);
+    }
+
+    [Fact]
+    public async Task Lead_who_views_as_reviewer_has_the_rights_of_a_reviewer()
+    {
+        var lead = await real.CreateRoom();
+        var sample = (await List(lead.Token))[0];
+        var asReviewer = (await real.StartSession(lead.GuestKey, "Reviewer")).Token;
+
+        var added = await real.Post("/api/comments", NewComment(), asReviewer);
+        var resolved = await real.Send(HttpMethod.Patch, $"/api/comments/{sample.Id}", asReviewer, new { status = "resolved" });
+        var deleted = await real.Send(HttpMethod.Delete, $"/api/comments/{sample.Id}", asReviewer);
+
+        Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, resolved.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, deleted.StatusCode);
+    }
+
+    [Theory]
     [InlineData("CanAdd", "POST", "", """{"text":"Hi","point":[1,2,3],"camera":{"position":[1,2,3],"target":[1,2,3]}}""")]
     [InlineData("CanAdd", "POST", "/{id}/replies", """{"text":"Hi"}""")]
     [InlineData("CanEditText", "PATCH", "/{id}", """{"text":"Hi"}""")]
@@ -314,6 +353,12 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
     [Theory]
     [InlineData("""{"status":"closed"}""")]
     [InlineData("""{"status":1}""")]
+    [InlineData("""{"status":"1"}""")]
+    [InlineData("""{"status":""}""")]
+    [InlineData("""{"status":"OPEN"}""")]
+    [InlineData("""{"status":" resolved "}""")]
+    [InlineData("""{"status":"open,resolved"}""")]
+    [InlineData("""{"status":"\ud800"}""")] // Half of a character.
     [InlineData("{}")]
     public async Task Bad_change_is_400(string json)
     {
@@ -604,17 +649,38 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
     }
 
     [Fact]
-    public async Task History_at_the_same_moment_has_the_newest_id_first()
+    public async Task History_at_the_same_moment_has_the_last_saved_first()
     {
         var token = (await client.CreateRoom()).Token;
         var at = DateTimeOffset.UtcNow;
+        // The newest id is saved first, so the ids can't give the order.
+        Guid[] ids = [.. Enumerable.Range(1, 5).Select(i => Guid.CreateVersion7(at.AddSeconds(-i)))];
         await using var db = api.OpenDb();
-        Guid[] ids = [.. Enumerable.Range(1, 5).Select(i => Guid.CreateVersion7(at.AddSeconds(i)))];
         foreach (var id in ids)
+        {
             db.AuditEntries.Add(new AuditEntry { Id = id, RoomId = RoomId(token), GuestName = "Guest", Action = "added", At = at });
-        await db.SaveChangesAsync(cancel);
+            await db.SaveChangesAsync(cancel);
+        }
 
         Assert.Equal(ids.Reverse(), (await History(token)).Select(h => h.Id));
+    }
+
+    [Fact]
+    public async Task Text_and_status_changed_together_are_in_history_in_that_order()
+    {
+        // With a stopped clock both lines have the same time. Many, because a wrong order can be right by chance.
+        await using var stopped = new ApiFactory { Clock = new StoppedClock(DateTimeOffset.UtcNow) };
+        var http = new RoomClient(stopped.CreateClient());
+        var token = (await http.CreateRoom()).Token;
+        var comment = await RoomClient.Read<CommentJson>(await http.Post("/api/comments", NewComment(), token));
+
+        for (var i = 0; i < 10; i++)
+            await http.Send(HttpMethod.Patch, $"/api/comments/{comment.Id}", token,
+                new { text = $"Text {i}", status = i % 2 == 0 ? "resolved" : "open" });
+
+        var history = await RoomClient.Read<HistoryJson[]>(await http.Send(HttpMethod.Get, "/api/history", token));
+        string[] twoRounds = ["reopened", "edited", "resolved", "edited"];
+        Assert.Equal([.. Enumerable.Repeat(twoRounds, 5).SelectMany(x => x), "added"], history.Select(h => h.Action));
     }
 
     [Theory]
@@ -642,6 +708,147 @@ public class CommentTests(ApiFactory api) : IClassFixture<ApiFactory>
         Assert.All(left[^added..], a => Assert.NotEqual("old", a.Action));
         Assert.Equal(501, await db.AuditEntries.CountAsync(a => a.RoomId == RoomId(other), cancel));
     }
+
+    // The same request sent again, when its answer was lost.
+
+    [Theory]
+    [InlineData("comment")]
+    [InlineData("reply")]
+    public async Task Same_request_again_gives_the_first_one_back(string kind)
+    {
+        var token = (await real.CreateRoom()).Token;
+        var post = Poster(kind, (await List(token))[0].Id);
+        var id = Guid.NewGuid();
+
+        var first = await PostedId(await post(token, id));
+        var again = await PostedId(await post(token, id));
+        var other = await PostedId(await post(token, Guid.NewGuid()));
+
+        Assert.Equal(first, again);
+        Assert.NotEqual(first, other);
+        Assert.Equal(2, await Posted(token));
+        Assert.Equal(2, (await History(token)).Length);
+    }
+
+    [Theory]
+    [InlineData("comment")]
+    [InlineData("reply")]
+    public async Task Same_request_many_times_at_once_makes_one(string kind)
+    {
+        var token = (await real.CreateRoom()).Token;
+        var post = Poster(kind, (await List(token))[0].Id);
+        var id = Guid.NewGuid();
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, 10).Select(async _ => await PostedId(await post(token, id))));
+
+        Assert.Single(answers.Distinct());
+        Assert.Equal(1, await Posted(token));
+    }
+
+    [Theory]
+    [InlineData("comment")]
+    [InlineData("reply")]
+    public async Task Request_id_of_another_person_gives_nothing_of_theirs(string kind)
+    {
+        var lead = (await real.CreateRoom()).Token;
+        var reviewer = await NewReviewer(lead);
+        var elsewhere = (await real.CreateRoom()).Token;
+        var id = Guid.NewGuid();
+        var first = await PostedId(await Poster(kind, (await List(lead))[0].Id)(lead, id));
+
+        var sameRoom = await PostedId(await Poster(kind, (await List(lead))[0].Id)(reviewer, id));
+        var otherRoom = await PostedId(await Poster(kind, (await List(elsewhere))[0].Id)(elsewhere, id));
+
+        Assert.Equal(3, new[] { first, sameRoom, otherRoom }.Distinct().Count());
+        Assert.Equal(2, await Posted(lead));
+        Assert.Equal(1, await Posted(elsewhere));
+    }
+
+    [Theory]
+    [InlineData("comment")]
+    [InlineData("reply")]
+    public async Task Same_request_again_still_needs_permission(string kind)
+    {
+        var joined = await real.CreateRoom();
+        var post = Poster(kind, (await List(joined.Token))[0].Id);
+        var id = Guid.NewGuid();
+        await PostedId(await post(joined.Token, id));
+        var asViewer = (await real.StartSession(joined.GuestKey, "Viewer")).Token;
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await post(asViewer, id)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Same_request_again_works_when_it_took_the_last_place()
+    {
+        var token = (await real.CreateRoom()).Token;
+        var comment = (await List(token))[0];
+        await FillRoom(token, 99);
+        await AddReplies(comment.Id, 49);
+        var id = Guid.NewGuid();
+
+        foreach (var kind in new[] { "comment", "reply" })
+        {
+            var post = Poster(kind, comment.Id);
+            var first = await PostedId(await post(token, id));
+            Assert.Equal(first, await PostedId(await post(token, id)));
+            Assert.Equal(HttpStatusCode.Conflict, (await post(token, Guid.NewGuid())).StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task Comment_given_back_is_as_it_is_now()
+    {
+        var token = (await real.CreateRoom()).Token;
+        var post = Poster("comment", Guid.Empty);
+        var id = Guid.NewGuid();
+        var first = await PostedId(await post(token, id));
+        await Reply(token, first);
+
+        var again = await RoomClient.Read<CommentJson>(await post(token, id));
+
+        Assert.Single(again.Replies);
+    }
+
+    [Fact]
+    public async Task Request_id_of_a_reply_to_another_comment_is_400()
+    {
+        var token = (await real.CreateRoom()).Token;
+        var comments = await List(token);
+        var id = Guid.NewGuid();
+        await PostedId(await Poster("reply", comments[0].Id)(token, id));
+
+        var response = await Poster("reply", comments[1].Id)(token, id);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(1, await Posted(token));
+    }
+
+    [Fact]
+    public async Task Posts_without_a_request_id_are_all_kept()
+    {
+        var token = (await real.CreateRoom()).Token;
+        var comment = (await List(token))[0];
+
+        foreach (var kind in new[] { "comment", "comment", "reply", "reply" })
+            await PostedId(await Poster(kind, comment.Id)(token, null));
+
+        Assert.Equal(4, await Posted(token));
+    }
+
+    /// <summary>Posts a comment, or a reply to this comment, with a request id.</summary>
+    private Func<string, Guid?, Task<HttpResponseMessage>> Poster(string kind, Guid commentId) => (token, requestId) =>
+        kind == "comment"
+            ? real.Post("/api/comments", new { text = "Loose rock", point = Point, camera = Camera, requestId }, token)
+            : real.Post($"/api/comments/{commentId}/replies", new { text = "Loose rock", requestId }, token);
+
+    private record WithId(Guid Id);
+
+    private static async Task<Guid> PostedId(HttpResponseMessage response) =>
+        (await RoomClient.Read<WithId>(response)).Id;
+
+    /// <summary>How many comments and replies the room has, without its 3 sample comments.</summary>
+    private async Task<int> Posted(string token) => (await List(token)).Sum(c => 1 + c.Replies.Length) - 3;
 
     private async Task AddOldHistory(string token, int count)
     {

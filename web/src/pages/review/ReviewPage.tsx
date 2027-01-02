@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CommentPanel, PANEL_INSET } from '@/components/layouts/CommentPanel/CommentPanel'
 import { CommentSheet, SHEET_INSET } from '@/components/layouts/CommentPanel/CommentSheet'
+import { DamageNotice } from '@/components/layouts/CommentPanel/DamageNotice'
 import { Pins } from '@/components/layouts/ScanViewer/Pins'
 import { ScanBoundary } from '@/components/layouts/ScanViewer/ScanBoundary'
 import { ScanView, type ScanViewHandle } from '@/components/layouts/ScanViewer/ScanView'
@@ -12,11 +13,14 @@ import { useHasRoomControls } from '@/components/layouts/RoomControls/useHasRoom
 import { Button } from '@/components/ui/button'
 import { useAuthentication } from '@/hooks/useAuthentication'
 import { useIsPhone } from '@/hooks/useIsPhone'
+import { useWindowHeight } from '@/hooks/useWindowHeight'
 import { Toaster } from '@/hooks/useToaster'
+import { openSheetInset } from '@/lib/sheet'
 import { useAccess } from '@/services/comments/access'
 import { CommentsProvider } from '@/services/comments/CommentsProvider'
 import { useComments } from '@/services/comments/hooks'
 import { useLocalFile, useSample } from '@/services/scan'
+import { isShared, useAuth } from '@/store/authSlice'
 import { useViewer } from '@/store/viewerSlice'
 import type { Scan } from '@/types/scan'
 
@@ -26,9 +30,10 @@ function Review({ sample }: { sample: Scan }) {
   const comments = useComments().data ?? []
   const { pointSize, focus, panelOpen, selection, showComment, draft, startDraft } = useViewer()
   const setQuery = useViewer((state) => state.setQuery)
+  const sheetOpen = useViewer((state) => state.sheetOpen)
   const setSheetOpen = useViewer((state) => state.setSheetOpen)
-  const draftPoint = phone ? undefined : draft?.point
   const local = useViewer((state) => state.local)
+  const draftPoint = phone || local ? undefined : draft?.point
   const leaveScan = useViewer((state) => state.leaveScan)
   const file = useLocalFile()
   const scan = local?.scan ?? sample
@@ -36,9 +41,11 @@ function Review({ sample }: { sample: Scan }) {
   const canDraw = failed !== scan
   const canComment = !phone && !local
   const canAdd = useAccess().add && canComment
+  const shared = useAuth(isShared)
   const lowered = useHasRoomControls()
   const insetRight = panelOpen && canComment ? PANEL_INSET : 0
-  const insetBottom = phone && !local ? SHEET_INSET : 0
+  const sheetInset = openSheetInset(useWindowHeight())
+  const insetBottom = phone && !local ? (sheetOpen ? sheetInset : SHEET_INSET) : 0
 
   // Or the page would fly to an old comment when it opens again.
   useEffect(() => leaveScan, [leaveScan])
@@ -67,7 +74,7 @@ function Review({ sample }: { sample: Scan }) {
               draft={draftPoint}
               onSelect={(comment) => {
                 setQuery('') // or its row can be out of the results
-                showComment(comment)
+                showComment(comment, phone)
                 if (phone) setSheetOpen(true) // or its words stay out of sight
               }}
             />
@@ -80,6 +87,7 @@ function Review({ sample }: { sample: Scan }) {
             `x ${draftPoint[0].toFixed(2)}, y ${draftPoint[1].toFixed(2)}, height ${draftPoint[2].toFixed(2)} m`}
         </output>
         {!local && <RoomStatus />}
+        {!local && !shared && <DamageNotice />}
       </div>
       {canComment && <RoomControls />}
       <SwitchRoomDialog />
@@ -90,6 +98,7 @@ function Review({ sample }: { sample: Scan }) {
           legendOnly={phone}
           file={file}
           onReset={() => view.current?.resetView()}
+          onFileGone={() => view.current?.focus()}
         />
       )}
       {/* Hidden, not removed, so that a narrower window or a local file does not lose a reply. */}

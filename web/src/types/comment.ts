@@ -18,14 +18,16 @@ export type Comment = {
 }
 
 export type NewComment = Pick<Comment, 'point' | 'camera' | 'text'>
+/** The same for each try to post one thing, so that it is made once. New for the next thing. */
+export type RequestId = string
 export type CommentPatch = Partial<Pick<Comment, 'text' | 'status'>>
 
 export interface CommentStore {
   list(): Promise<Comment[]>
-  add(input: NewComment): Promise<Comment>
+  add(input: NewComment & { requestId?: RequestId }): Promise<Comment>
   update(id: string, patch: CommentPatch): Promise<Comment>
   remove(id: string): Promise<void>
-  reply(id: string, text: string): Promise<Reply>
+  reply(id: string, text: string, requestId?: RequestId): Promise<Reply>
 }
 
 export const MAX_TEXT = 500

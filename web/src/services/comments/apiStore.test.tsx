@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CommentPanel } from '@/components/layouts/CommentPanel/CommentPanel'
@@ -35,6 +35,7 @@ beforeEach(() => {
     token: async () => token,
     renew: vi.fn(async () => (token = 'new')),
     role: 'Lead',
+    guest: 'me',
   }
   useViewer.setState(useViewer.getInitialState(), true)
 })
@@ -168,4 +169,82 @@ it('does not replace text that is being typed when the comment changes', async (
     expect(client.getQueryData(['comments', 'browser'])).toMatchObject([{ text }]),
   )
   expect(box.value).toBe('Loose rock in the roof')
+})
+
+it.each(['comment', 'reply'])('posts a %s once when its answer was lost', async (kind) => {
+  const made = new Map<unknown, unknown>()
+  const server = fakeServer((call) => {
+    if (call.method === 'GET') return [200, [comment]]
+    const { requestId } = call.body as { requestId: string }
+    const isNew = !made.has(requestId)
+    if (isNew) made.set(requestId, { ...comment, id: 'c2', number: 2, text: 'Barred down' })
+    return isNew ? null : [200, made.get(requestId)]
+  })
+  const user = open()
+  if (kind === 'comment') act(() => useViewer.getState().startDraft(spot))
+  else await user.click(await screen.findByRole('button', { name: 'Reply' }))
+  await user.type(screen.getByRole('textbox'), 'Barred down')
+  await user.click(screen.getByRole('button', { name: `Post ${kind}` }))
+  await screen.findByText('Couldn’t post. Your text is still here. Try again.')
+  await user.click(screen.getByRole('button', { name: `Post ${kind}` }))
+  await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+  expect(made.size).toBe(1)
+  expect([...made.keys()][0]).toMatch(/^[0-9a-f-]{36}$/)
+  expect(server.calls.filter(({ method }) => method === 'POST')).toHaveLength(2)
+})
+
+it('does not show a comment twice when its first answer was lost', async () => {
+  const posted = { ...comment, id: 'c2', number: 2, text: 'Barred down' }
+  let posts = 0
+  fakeServer(({ method }) => {
+    if (method === 'GET') return [200, posts ? [comment, posted] : [comment]]
+    return posts++ ? [200, posted] : null
+  })
+  const user = open()
+  act(() => useViewer.getState().startDraft(spot))
+  await user.type(screen.getByRole('textbox'), 'Barred down')
+  await user.click(screen.getByRole('button', { name: 'Post comment' }))
+  await screen.findByRole('article', { name: /^Comment 2/ })
+  await user.click(screen.getByRole('button', { name: 'Post comment' }))
+  await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+  expect(screen.getAllByRole('article')).toHaveLength(2)
+})
+
+it('shows each change at once, also when the list does not come back', async () => {
+  let listed = false
+  const answers: Record<string, unknown> = {
+    'POST /api/comments': { ...comment, id: 'c2', number: 2, text: 'Seepage' },
+    'POST /api/comments/c1/replies': { ...comment, id: 'r1', text: 'Barred down' },
+    'PATCH /api/comments/c1': { ...comment, text: 'Loose slab' },
+  }
+  fakeServer(({ method, url }) => {
+    if (method === 'DELETE') return [204]
+    if (method !== 'GET') return [200, answers[`${method} ${url}`]]
+    if (listed) return new Promise(() => {})
+    listed = true
+    return [200, [comment]]
+  })
+  const user = open()
+  const row = await screen.findByRole('article')
+  act(() => useViewer.getState().startDraft(spot))
+  await user.type(screen.getByRole('textbox'), 'Seepage')
+  await user.click(screen.getByRole('button', { name: 'Post comment' }))
+  const second = await screen.findByRole('article', { name: /^Comment 2/ })
+  expect(second.textContent).toContain('Seepage')
+  await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+
+  await user.click(within(row).getByRole('button', { name: 'Reply' }))
+  await user.type(screen.getByRole('textbox'), 'Barred down')
+  await user.click(screen.getByRole('button', { name: 'Post reply' }))
+  expect(await within(row).findByText('Barred down')).toBeTruthy()
+
+  await user.click(within(row).getByRole('button', { name: 'Edit' }))
+  await user.type(screen.getByRole('textbox'), '!')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(await within(row).findByText('Loose slab')).toBeTruthy()
+
+  await user.click(within(row).getByRole('button', { name: 'Delete' }))
+  await user.click(screen.getByRole('button', { name: 'Delete comment' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(row.isConnected).toBe(false)
 })

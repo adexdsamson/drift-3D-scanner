@@ -17,7 +17,7 @@ import {
 import { isShared, useAuth } from '@/store/authSlice'
 import { useViewer, type PanelTab } from '@/store/viewerSlice'
 import { cn } from '@/lib/utils'
-import { CommentError, type Comment } from '@/types/comment'
+import { CommentError, type Comment, type RequestId } from '@/types/comment'
 import { CommentForm } from './CommentForm'
 import { CommentList } from './CommentList'
 import { CommentRow } from './CommentRow'
@@ -31,6 +31,7 @@ const NONE: Comment[] = []
 
 const SEARCHED_BY = {
   meaning: 'Closest in meaning first.',
+  'last meaning': 'Searching by meaning…',
   'words for now': 'Matching words. Getting ready to search by meaning…',
   words: 'Matching words only. Search by meaning isn’t available now.',
 }
@@ -93,8 +94,8 @@ export function CommentPanel({
     toast(done)
   }
 
-  async function post(text: string) {
-    const comment = await add.mutateAsync({ ...draft!, text })
+  async function post(text: string, requestId: RequestId) {
+    const comment = await add.mutateAsync({ ...draft!, text, requestId })
     // After a slow post, leave alone whatever the person is doing by now.
     if (useViewer.getState().draft === draft) {
       endDraft()
@@ -258,8 +259,11 @@ export function CommentPanel({
                   onShow={() => showComment(comment)}
                   onReply={
                     access.add
-                      ? (text) =>
-                          change(reply.mutateAsync({ id: comment.id, text }), 'Reply posted')
+                      ? (text, requestId) =>
+                          change(
+                            reply.mutateAsync({ id: comment.id, text, requestId }),
+                            'Reply posted',
+                          )
                       : undefined
                   }
                   onEdit={

@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { Vec3 } from '@/types/scan'
-import { recentre, toFile, toScene } from './recentre'
+import { dropUnset, recentre, toFile, toScene } from './recentre'
 
 it('keeps millimetres at mine-grid coordinates', () => {
   const r = recentre(new Float64Array([600000.001, 5100000.002, 300, 600010.001, 5100010.002, 310]))
@@ -18,6 +18,27 @@ it('returns a zero offset when there are no points', () => {
   const r = recentre(new Float64Array())
   expect(r.offset).toEqual([0, 0, 0])
   expect(r.positions).toHaveLength(0)
+})
+
+describe('a point at 0, 0, 0', () => {
+  const far = [600000.001, 5100000.002, 300, 600010.001, 5100010.002, 310]
+
+  it('is dropped when the rest is far from there', () => {
+    const points = dropUnset({ raw: new Float64Array([0, 0, 0, ...far, 0, 0, 0]) })
+    expect([...points.raw]).toEqual(far)
+  })
+
+  it('is kept when it is near the rest, or is all there is', () => {
+    const near = { raw: new Float64Array([0, 0, 0, 5, 5, 5, 90, 90, 9]) }
+    expect(dropUnset(near)).toBe(near)
+    const zeros = { raw: new Float64Array(6) }
+    expect(dropUnset(zeros)).toBe(zeros)
+  })
+
+  it('is kept when the scan is on both sides of it', () => {
+    const around = { raw: new Float64Array([-50000, -50000, 0, 0, 0, 0, 50000, 50000, 9]) }
+    expect(dropUnset(around)).toBe(around)
+  })
 })
 
 it('converts between file and scene coordinates without losing millimetres', () => {
