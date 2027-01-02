@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CommentPanel, PANEL_INSET } from '@/components/layouts/CommentPanel/CommentPanel'
 import { CommentSheet, SHEET_INSET } from '@/components/layouts/CommentPanel/CommentSheet'
+import { DamageNotice } from '@/components/layouts/CommentPanel/DamageNotice'
 import { Pins } from '@/components/layouts/ScanViewer/Pins'
 import { ScanBoundary } from '@/components/layouts/ScanViewer/ScanBoundary'
 import { ScanView, type ScanViewHandle } from '@/components/layouts/ScanViewer/ScanView'
@@ -19,6 +20,7 @@ import { useAccess } from '@/services/comments/access'
 import { CommentsProvider } from '@/services/comments/CommentsProvider'
 import { useComments } from '@/services/comments/hooks'
 import { useLocalFile, useSample } from '@/services/scan'
+import { isShared, useAuth } from '@/store/authSlice'
 import { useViewer } from '@/store/viewerSlice'
 import type { Scan } from '@/types/scan'
 
@@ -39,6 +41,7 @@ function Review({ sample }: { sample: Scan }) {
   const canDraw = failed !== scan
   const canComment = !phone && !local
   const canAdd = useAccess().add && canComment
+  const shared = useAuth(isShared)
   const lowered = useHasRoomControls()
   const insetRight = panelOpen && canComment ? PANEL_INSET : 0
   const sheetInset = openSheetInset(useWindowHeight())
@@ -84,6 +87,7 @@ function Review({ sample }: { sample: Scan }) {
             `x ${draftPoint[0].toFixed(2)}, y ${draftPoint[1].toFixed(2)}, height ${draftPoint[2].toFixed(2)} m`}
         </output>
         {!local && <RoomStatus />}
+        {!local && !shared && <DamageNotice />}
       </div>
       {canComment && <RoomControls />}
       <SwitchRoomDialog />

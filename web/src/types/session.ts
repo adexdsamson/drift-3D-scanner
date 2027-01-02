@@ -10,6 +10,8 @@ export type Session = {
   renew(): Promise<string>
   /** The role in effect, which "View as" can lower. */
   role: Role
+  /** Which guest this is now. Another one is in another room. Null without a room. */
+  guest: string | null
 }
 
 export type HistoryEntry = {

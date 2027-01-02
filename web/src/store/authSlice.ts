@@ -1,10 +1,12 @@
 import { create } from 'zustand'
 import { apiUrl } from '@/lib/axiosInstance'
-import type { Role } from '@/types/session'
+import { ROLES, type Role } from '@/types/session'
 
 const STORAGE_KEY = 'drift.guest'
 /** An invite that is not used yet. In this tab only, and a reload does not lose it. */
 const INVITE_KEY = 'drift.invite'
+/** A place in another room that the lead has not answered about. As the invite. */
+const OFFER_KEY = 'drift.offer'
 
 type InviteCodes = Partial<Record<Role, string>>
 type Saved = { guestKey: string; invites: InviteCodes; role?: Role }
@@ -113,17 +115,28 @@ const NO_ROOM = {
   viewAs: undefined,
 }
 
+/** Null also without a room of their own, as there is nothing to lose then and nothing to ask. */
+function readOffer(guestKey: string | null): GuestAnswer | null {
+  try {
+    const offer = JSON.parse(load(tab, OFFER_KEY) ?? 'null') as GuestAnswer | null
+    if (!guestKey || typeof offer?.guestKey !== 'string' || offer.guestKey === guestKey) return null
+    if (!ROLES.includes(offer.role) || !sessionOf(offer).roomId) return null
+    return offer
+  } catch {
+    return null // Damaged.
+  }
+}
+
 /** What was saved by an earlier visit. */
 function saved() {
-  if (!apiUrl()) return { guestKey: null, invites: {}, savedRole: null, invite: null }
+  if (!apiUrl()) return { guestKey: null, invites: {}, savedRole: null, invite: null, offer: null }
   const { guestKey = null, invites = {}, role: savedRole = null } = readGuest()
-  return { guestKey, invites, savedRole, invite: load(tab, INVITE_KEY) }
+  return { guestKey, invites, savedRole, invite: load(tab, INVITE_KEY), offer: readOffer(guestKey) }
 }
 
 export const useAuth = create<AuthState>()((set, get) => ({
   ...saved(),
   session: null,
-  offer: null,
   fullRole: null,
   viewAs: undefined,
   notice: null,
@@ -140,6 +153,7 @@ export const useAuth = create<AuthState>()((set, get) => ({
     const invites = guestKey === get().guestKey ? get().invites : {}
     saveGuest({ guestKey, invites, role: answer.role })
     save(tab, INVITE_KEY, null)
+    save(tab, OFFER_KEY, null)
     set({
       guestKey,
       savedRole: answer.role,
@@ -153,10 +167,14 @@ export const useAuth = create<AuthState>()((set, get) => ({
     })
   },
   holdOffer: (offer) => {
+    save(tab, OFFER_KEY, JSON.stringify(offer))
     save(tab, INVITE_KEY, null)
     set({ invite: null, offer })
   },
-  refuseOffer: () => set({ offer: null }),
+  refuseOffer: () => {
+    save(tab, OFFER_KEY, null)
+    set({ offer: null })
+  },
   renewed: (answer, viewAs) => {
     const session = sessionOf(answer)
     if (viewAs) return set({ session, viewAs })
@@ -168,6 +186,7 @@ export const useAuth = create<AuthState>()((set, get) => ({
   leave: () => {
     forgetGuest(get().guestKey)
     save(tab, INVITE_KEY, null)
+    save(tab, OFFER_KEY, null)
     set({ ...NO_ROOM, invite: null, offer: null, notice: null })
   },
   closed: (notice) => {

@@ -58,6 +58,9 @@ export const session: Session = {
   get role() {
     return useAuth.getState().session?.role ?? 'Viewer'
   },
+  get guest() {
+    return useAuth.getState().guestKey
+  },
 }
 
 /** Lowers the role in effect, or puts the full one back. */

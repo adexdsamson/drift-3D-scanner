@@ -37,10 +37,11 @@ export function createApiStore(session: Session): CommentStore {
       }
     },
     // A 404 here is the room, not a comment. The list that is fetched next finds that out.
-    add: async ({ point, camera, text }) =>
-      explain(api.post<Comment>('/api/comments', { point, camera, text: checkText(text) }), {
-        409: 'full',
-      }),
+    add: async ({ point, camera, text, requestId }) =>
+      explain(
+        api.post<Comment>('/api/comments', { point, camera, text: checkText(text), requestId }),
+        { 409: 'full' },
+      ),
     update: async (id, { text, status }) =>
       explain(
         api.patch<Comment>(url(id), {
@@ -50,8 +51,8 @@ export function createApiStore(session: Session): CommentStore {
         { 404: 'gone' },
       ),
     remove: (id) => explain(api.delete(url(id)), { 404: 'gone' }),
-    reply: async (id, text) =>
-      explain(api.post<Reply>(`${url(id)}/replies`, { text: checkText(text) }), {
+    reply: async (id, text, requestId) =>
+      explain(api.post<Reply>(`${url(id)}/replies`, { text: checkText(text), requestId }), {
         404: 'gone',
         409: 'fullReplies',
       }),

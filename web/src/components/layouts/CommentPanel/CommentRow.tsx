@@ -5,7 +5,7 @@ import { Pin } from '@/components/ui/pin'
 import { scrollToRow } from '@/lib/scroll'
 import { when } from '@/lib/when'
 import { cn } from '@/lib/utils'
-import { CommentError, type Comment } from '@/types/comment'
+import { CommentError, type Comment, type RequestId } from '@/types/comment'
 import { CommentForm } from './CommentForm'
 import type { Gone } from './CommentList'
 
@@ -37,7 +37,7 @@ type CommentRowProps = {
    * Leave any of these out to hide its button. The forms stay open if they reject, and if one is
    * left out while its form is open.
    */
-  onReply?: (text: string) => Promise<unknown>
+  onReply?: (text: string, requestId: RequestId) => Promise<unknown>
   onEdit?: (text: string) => Promise<unknown>
   onToggle?: () => Promise<unknown>
   /** Gets the button, so that focus can go back to it. */
@@ -116,6 +116,7 @@ export function CommentRow({
             submitLabel="Save changes"
             busyLabel="Saving…"
             failedMessage="Couldn’t save. Your text is still here. Try again."
+            cancelledMessage="Couldn’t save the changes that you cancelled."
             initialText={comment.text}
             closedReason={closedReason}
             onSubmit={(next) => onEdit!(next).then(closeThis)}
@@ -147,8 +148,9 @@ export function CommentRow({
               label="Reply"
               placeholder="Add a reply"
               submitLabel="Post reply"
+              cancelledMessage="Couldn’t post the reply that you cancelled."
               closedReason={closedReason}
-              onSubmit={(next) => onReply!(next).then(closeThis)}
+              onSubmit={(next, requestId) => onReply!(next, requestId).then(closeThis)}
               onCancel={cancel}
             />
           </div>

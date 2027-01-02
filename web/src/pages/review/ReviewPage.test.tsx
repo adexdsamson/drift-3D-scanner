@@ -303,3 +303,18 @@ it('can go back to the sample from a local file that can’t be drawn', async ()
   expect(screen.getByLabelText('scan of 1')).toBeTruthy()
   expect(screen.queryByText('The 3D view stopped working')).toBeNull()
 })
+
+it.each([false, true])('says once that saved comments were damaged, and where the copy is (phone: %s)', async (isPhone) => {
+  phone = isPhone
+  const saved = JSON.parse(localStorage.getItem('drift.comments')!)
+  saved.comments.push({ id: 'damaged' })
+  localStorage.setItem('drift.comments', JSON.stringify(saved))
+  const { user, unmount } = await start()
+  const notice = screen.getByText(/comments saved in this browser were damaged/)
+  expect(notice.textContent).toContain('drift.comments.backup')
+  await user.click(button('Close'))
+  expect(screen.queryByText(/were damaged/)).toBeNull()
+  unmount()
+  await start()
+  expect(screen.queryByText(/were damaged/)).toBeNull()
+})

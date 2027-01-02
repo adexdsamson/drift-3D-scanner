@@ -7,7 +7,7 @@ import { CommentForm } from './CommentForm'
 
 afterEach(cleanup)
 
-function setup(onSubmit: (text: string) => Promise<unknown> = async () => {}, initialText = '') {
+function setup(onSubmit: (text: string, requestId: string) => Promise<unknown> = async () => {}, initialText = '') {
   const submit = vi.fn(onSubmit)
   const cancel = vi.fn()
   render(
@@ -33,7 +33,7 @@ it('posts the trimmed text, then clears the box', async () => {
   const { user, box, post, submit } = setup()
   await user.type(box, ' Loose rock ')
   await user.click(post)
-  expect(submit).toHaveBeenCalledExactlyOnceWith('Loose rock')
+  expect(submit).toHaveBeenCalledExactlyOnceWith('Loose rock', expect.any(String))
   expect(box.value).toBe('')
 })
 
@@ -83,7 +83,7 @@ it('allows 500 characters with space around them', async () => {
   const { user, post, submit } = setup(undefined, ` ${text}\n`)
   expect(screen.getByText('500 / 500')).toBeTruthy()
   await user.click(post)
-  expect(submit).toHaveBeenCalledExactlyOnceWith(text)
+  expect(submit).toHaveBeenCalledExactlyOnceWith(text, expect.any(String))
 })
 
 it('counts characters', async () => {
@@ -100,4 +100,41 @@ it('posts with Control and Enter, once, and cancels with Escape', async () => {
   finish()
   await user.type(box, '{Escape}')
   expect(cancel).toHaveBeenCalledOnce()
+})
+
+it('sends the same request id again until the text or the spot changes, or it is posted', async () => {
+  const submit = vi.fn<(text: string, requestId: string) => Promise<unknown>>()
+  submit.mockRejectedValue(new Error('network'))
+  const form = (spot: object) => (
+    <CommentForm
+      label="Comment"
+      submitLabel="Post comment"
+      focusKey={spot}
+      onSubmit={submit}
+      onCancel={() => {}}
+    />
+  )
+  const user = userEvent.setup()
+  const first = {}
+  const { rerender } = render(form(first))
+  const box = screen.getByRole('textbox')
+  const post = () => user.click(screen.getByRole('button', { name: 'Post comment' }))
+  await user.type(box, 'Loose rock')
+  await post()
+  await user.type(box, ' ') // not kept, so the text is the same
+  await post()
+  await user.type(box, 's')
+  await post()
+  const next = {}
+  rerender(form(next))
+  await post()
+  submit.mockResolvedValueOnce(null)
+  await post()
+  await user.type(box, 'Loose rock s')
+  await post()
+
+  const ids = submit.mock.calls.map(([, id]) => id)
+  expect(ids[1]).toBe(ids[0])
+  expect(ids[4]).toBe(ids[3])
+  expect(new Set(ids).size).toBe(4)
 })

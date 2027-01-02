@@ -2,8 +2,11 @@ import { checkText, CommentError, MAX_COMMENTS } from '@/types/comment'
 import type { Comment, CommentStore } from '@/types/comment'
 
 export const STORAGE_KEY = 'drift.comments'
-/** A copy of damaged comments, from before the first change after that. Nothing in the app reads it. */
+/** A copy of damaged comments, from before the first change after that. The app only says where it is. */
 export const BACKUP_KEY = 'drift.comments.backup'
+
+/** The copy that the person has been told about. */
+const TOLD_KEY = 'drift.comments.told'
 
 /** Who writes, until there are guest sessions. */
 const AUTHOR = { authorId: 'me', authorName: 'You' }
@@ -74,13 +77,44 @@ function read(): Saved {
   }
 }
 
+const copyKey = (copy: number) => (copy === 1 ? BACKUP_KEY : `${BACKUP_KEY}.${copy}`)
+
 /** Keeps `raw` beside the comments. Throws if there is no room for it. */
 function backUp(raw: string) {
   for (let copy = 1; ; copy++) {
-    const key = copy === 1 ? BACKUP_KEY : `${BACKUP_KEY}.${copy}`
+    const key = copyKey(copy)
     const there = localStorage.getItem(key)
     if (there === null) localStorage.setItem(key, raw)
     if (there === null || there === raw) return
+  }
+}
+
+/** The storage key of the newest damaged comments, if the person has not been told. Copies them first. */
+export function findDamage(): string | null {
+  try {
+    const { damaged } = read()
+    if (damaged !== undefined) {
+      try {
+        backUp(damaged)
+      } catch {
+        return STORAGE_KEY // No room for a copy. Nothing overwrites them until there is.
+      }
+    }
+    let copies = 0
+    while (localStorage.getItem(copyKey(copies + 1)) !== null) copies++
+    const newest = copies > 0 ? copyKey(copies) : null
+    return newest === localStorage.getItem(TOLD_KEY) ? null : newest
+  } catch {
+    return null // Storage is switched off.
+  }
+}
+
+/** Do not say this again. */
+export function damageTold(key: string) {
+  try {
+    localStorage.setItem(TOLD_KEY, key)
+  } catch {
+    // It is said again at the next visit.
   }
 }
 

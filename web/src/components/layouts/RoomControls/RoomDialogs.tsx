@@ -20,10 +20,18 @@ function LoseRoomDialog(props: {
   go: string
   onStay: () => void
   onGo: () => void
+  /** Called after it closes, to put focus somewhere. */
+  onClosed?: () => void
 }) {
   return (
     <AlertDialog open onOpenChange={props.onStay}>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onCloseAutoFocus={(event) => {
+          if (!props.onClosed) return
+          event.preventDefault()
+          props.onClosed()
+        }}
+      >
         <AlertDialogTitle>{props.title}</AlertDialogTitle>
         <AlertDialogDescription>{props.body}</AlertDialogDescription>
         <AlertDialogFooter>
@@ -39,15 +47,20 @@ function LoseRoomDialog(props: {
   )
 }
 
-export function LeaveRoomDialog({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
+export function LeaveRoomDialog(props: {
+  onStay: () => void
+  onLeave: () => void
+  onClosed: () => void
+}) {
   return (
     <LoseRoomDialog
       title="Leave this room?"
       body={LOST}
       stay="Stay in the room"
       go="Leave room"
-      onStay={onStay}
-      onGo={onLeave}
+      onStay={props.onStay}
+      onGo={props.onLeave}
+      onClosed={props.onClosed}
     />
   )
 }
