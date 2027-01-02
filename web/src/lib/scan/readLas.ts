@@ -1,7 +1,15 @@
 import { LAZRsLoader } from '@loaders.gl/las'
 import type { Scan } from '@/types/scan'
 import { dropUnset, recentre } from './recentre'
-import { COPC, NO_FILE, NO_MEMORY, NO_READER, ScanError, UNREADABLE } from './scanError'
+import {
+  COPC,
+  CRASHED,
+  NO_FILE,
+  NO_MEMORY,
+  NO_READER,
+  ScanError,
+  UNREADABLE,
+} from './scanError'
 
 const MAX_POINTS = 2_000_000
 /** The size of the oldest LAS header. Version 1.4 has 375 bytes. */
@@ -50,7 +58,10 @@ function explain(error: unknown, buffer: ArrayBuffer) {
   // It downloads its decoder before it looks at the file.
   if (error instanceof TypeError || error instanceof WebAssembly.CompileError) return NO_READER
   // The decoder stops at the end of the first block of a COPC file.
-  if (new TextDecoder().decode(new Uint8Array(buffer, 377, 4)) === 'copc') return COPC
+  if (new TextDecoder().decode(buffer.slice(377, 381)) === 'copc') return COPC
+  // The decoder crashes in the same way without memory and on some damaged files. After a crash
+  // while it reads, the loader fails to close it, and gives only that error.
+  if (/unreachable|while it was borrowed/.test(message)) return CRASHED
   return UNREADABLE
 }
 

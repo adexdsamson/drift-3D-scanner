@@ -9,4 +9,6 @@ export const NO_MEMORY =
 export const NO_FILE =
   'Couldn’t get this file from your computer. It may have moved, or be too large for this browser.'
 export const COPC = 'This COPC file is not supported. Save it as plain LAS or LAZ, then open that.'
+export const CRASHED =
+  'Couldn’t read this file. It may be damaged, or too large for this browser’s memory. Choose another.'
 export const UNREADABLE = 'Couldn’t read this file. It may be damaged. Choose another.'

@@ -79,6 +79,14 @@ export function Pins({ comments, selectedId, draft, onSelect }: PinsProps) {
         <Popover.Root open onOpenChange={() => setChoice(null)}>
           <Popover.Anchor virtualRef={choice.at} />
           <Popover.Portal>
+            {/* Takes the press that closes the list, or the scan would start a comment there. */}
+            <div
+              data-slot="pin-list-cover"
+              className="fixed inset-0 z-20"
+              onWheel={() => setChoice(null)}
+            />
+          </Popover.Portal>
+          <Popover.Portal>
             <Popover.Content
               aria-label="Comments at this spot"
               sideOffset={20}

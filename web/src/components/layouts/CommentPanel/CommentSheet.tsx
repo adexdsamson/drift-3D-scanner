@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { PointerEvent } from 'react'
-import { restsOpen } from '@/lib/sheet'
+import { restsOpen, SHEET_HEIGHT } from '@/lib/sheet'
 import { useComments } from '@/services/comments/hooks'
 import { useViewer } from '@/store/viewerSlice'
 import { CommentList } from './CommentList'
@@ -89,8 +89,9 @@ export function CommentSheet() {
     <section
       ref={sheet}
       aria-label="Comments"
-      className="material absolute inset-x-0 bottom-0 flex h-[min(520px,60dvh)] flex-col rounded-b-none transition-transform duration-[360ms] ease-[cubic-bezier(.32,.72,0,1)] data-[open=false]:[transform:translateY(calc(100%-68px))] motion-reduce:transition-none"
+      className="material absolute inset-x-0 bottom-0 flex flex-col rounded-b-none transition-transform duration-[360ms] ease-[cubic-bezier(.32,.72,0,1)] data-[open=false]:[transform:translateY(calc(100%-68px))] motion-reduce:transition-none"
       data-open={open}
+      style={{ height: SHEET_HEIGHT }}
     >
       <button
         type="button"

@@ -21,6 +21,8 @@ async function changed(name: string, change: (header: DataView) => void) {
 
 const NOT_A_SCAN = 'This isn’t a LAS or LAZ file. Choose another.'
 const NO_READER = 'Couldn’t load the file reader. Check your connection, then try again.'
+const CRASHED =
+  'Couldn’t read this file. It may be damaged, or too large for this browser’s memory. Choose another.'
 const UNREADABLE = 'Couldn’t read this file. It may be damaged. Choose another.'
 
 // Node can't fetch the decoder from the disk, which a browser gets from our own site.
@@ -57,7 +59,7 @@ it.each([
   [
     'a LAZ file that ends early',
     async () => new File([(await fixture('laz-1.4.laz')).slice(0, 900)], 'cut.laz'),
-    UNREADABLE,
+    CRASHED,
   ],
   [
     'a LAS file that claims 4 billion points',
@@ -67,7 +69,7 @@ it.each([
   [
     'a LAZ file that claims 10^19 points',
     () => changed('laz-1.4.laz', (header) => header.setBigUint64(247, 10n ** 19n, true)),
-    UNREADABLE,
+    CRASHED,
   ],
   [
     'a LAZ file with empty points, which would never end',
@@ -86,7 +88,7 @@ it.each([
   [
     'a LAZ file with enormous points',
     () => changed('laz-1.4.laz', (header) => header.setUint16(105, 65535, true)),
-    UNREADABLE,
+    CRASHED,
   ],
   [
     'a point format that does not exist',
@@ -150,6 +152,19 @@ it('opens a file with 1,500 bytes of its own in each point', async () => {
   const scan = await openLocalScan(new File([bytes], 'extra.las'))
   expect(scan.count).toBe(300)
   expect(scan.positions[0] + scan.offset[0]).toBeCloseTo(600000.123, 4)
+})
+
+it.each([
+  'Failed to open file: unreachable',
+  'Failed to close file: attempted to take ownership of Rust value while it was borrowed',
+])('says that a crash of the decoder can be damage or memory: %s', async (text) => {
+  vi.spyOn(LAZRsLoader, 'parse').mockRejectedValue(new Error(text))
+  await expect(readLas(await fixture('laz-1.4.laz'))).rejects.toThrow(new ScanError(CRASHED))
+})
+
+it('has a message for a LAZ file that is hardly longer than its header', async () => {
+  const file = await changed('las-1.2.las', (header) => header.setUint8(104, 3 | 128))
+  await expect(readLas(file.slice(0, 300))).rejects.toThrow(ScanError)
 })
 
 describe('does not call a good file damaged when', () => {

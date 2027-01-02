@@ -108,6 +108,22 @@ it('gives the focus back when nothing is chosen', async () => {
   await vi.waitFor(() => expect(document.activeElement).toBe(pin(2)))
 })
 
+it('closes the list on a press or the wheel anywhere else, which the scan does not get', async () => {
+  show([comment(1, 0), comment(2, 0.1)])
+  const cover = () => document.querySelector('[data-slot="pin-list-cover"]')!
+  click(2, 401)
+  await userEvent.click(cover())
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(cover()).toBeNull()
+
+  click(2, 401)
+  fireEvent.wheel(screen.getByRole('dialog'))
+  expect(screen.getByRole('dialog')).toBeTruthy() // it can scroll
+  fireEvent.wheel(cover())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(onSelect).not.toHaveBeenCalled()
+})
+
 it('selects the pin that is seen under the pointer, not one whose edge is over it', () => {
   show([comment(1, 0), comment(2, 1)])
   click(2, 400)
